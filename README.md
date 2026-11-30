@@ -48,6 +48,7 @@ Configure these on the Worker. Never commit values.
 | Name | Used for |
 | --- | --- |
 | `DASHBOARD_PASSWORD` | Shared login for user `delta` |
+| `TECH_SCHEDULE_PIN` | Shop schedule PIN for username `tech` on `/tech` (4–8 digits). View-only full schedule. Never commit the value. |
 | `DASHBOARD_SESSION_SECRET` | Signs `delta_dashboard_session` (falls back to the dashboard password if unset) |
 | `PAYROLL_PASSWORD` | Second password for the payroll calculator |
 | `PAYROLL_SESSION_SECRET` | Signs `delta_payroll_session` |
@@ -234,6 +235,10 @@ Do not put the secret value in git, logs, or the dashboard.
 
 There is one **Bay Scan** button, in the Tech Board page header (above the day toolbar). It is not on RO cards and not in the ticket drawer. Anyone signed in to the Tech Board can press it, including the shared Lobby TV login. A tech PIN session cannot open the Tech Board, so the same button is on `/tech` and posts to `/api/tech`. No extra role gate. Pressing it does not create an RO.
 
+## Shop schedule sign-in (v1.6.27)
+
+Techs open `/tech` (the iPhone home-screen icon opens this PIN screen). Username `tech` plus the Worker secret `TECH_SCHEDULE_PIN` shows every tech’s column and every day, including appointments, Needs placing, and Unassigned. That sign-in cannot move, resize, place, edit, or delete anything. A tech’s own initials and personal PIN still mark % done, status, estimate, and comments on that tech’s own jobs, and can still send a suggestion. Time off and job requests from `/tech` are refused. Writers stay on the shared `delta` login with the same edit rights as before. Set the PIN with `npx wrangler secret put TECH_SCHEDULE_PIN`. Do not put the PIN in git or in a pull request.
+
 The button stores one scan request with **no RO** (`ro`, `roId`, and `vin` are empty). Pressing again while any request is still active (`pending`, `claimed`, or `scanning`) does not start another one; the status line keeps showing the active request. The board polls every 4 seconds only while a request is active, and every 60 seconds otherwise.
 
 The status line next to the button says:
@@ -304,7 +309,7 @@ The shop owns `deltaintelligence.cc`. Merging this PR does not change DNS or the
 
 1. Keep the existing D1 database and R2 bucket. Bind them as `DB` and `BUCKET`. Do not drop live tables; `ensureSchema` only adds missing tables/columns.
 2. Set Worker secrets by name (values stay in Cloudflare, never in git):
-   `DASHBOARD_PASSWORD`, `DASHBOARD_SESSION_SECRET`, `PAYROLL_PASSWORD`, `PAYROLL_SESSION_SECRET`, `READER_API_KEY`, `SITES_MACHINE_TOKEN`, `AI_ENCRYPTION_KEY`, `TEKMETRIC_WEBHOOK_PATH_TOKEN`, `TEKMETRIC_WEBHOOK_SECRET`, `BAYSCAN_DEVICE_KEY`.
+   `DASHBOARD_PASSWORD`, `DASHBOARD_SESSION_SECRET`, `TECH_SCHEDULE_PIN`, `PAYROLL_PASSWORD`, `PAYROLL_SESSION_SECRET`, `READER_API_KEY`, `SITES_MACHINE_TOKEN`, `AI_ENCRYPTION_KEY`, `TEKMETRIC_WEBHOOK_PATH_TOKEN`, `TEKMETRIC_WEBHOOK_SECRET`, `BAYSCAN_DEVICE_KEY`.
    Example: `npx wrangler secret put DASHBOARD_PASSWORD` (repeat for each name).
 3. Deploy this build to the Worker that already serves `deltaintelligence.cc` (or attach the custom domain after deploy). Confirm the dashboard login still uses user `delta`.
 4. On the shop PC, download the new reader ZIP from the live dashboard. The hash next to Download must match **Reader build**. Run `install-reader.ps1`, then `register-scheduled-task.ps1` as the interactive Windows user.

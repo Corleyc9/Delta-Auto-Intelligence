@@ -265,6 +265,10 @@ export default function Home() {
 
   useEffect(() => {
     if (window.location.pathname.replace(/\/$/, "") === "/tech-board") setNav("Tech Board");
+    const standalone = window.matchMedia("(display-mode: standalone)").matches
+      || Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+    const path = window.location.pathname.replace(/\/$/, "") || "/";
+    if (standalone && path === "/") window.location.replace("/tech");
   }, []);
 
   useEffect(() => {

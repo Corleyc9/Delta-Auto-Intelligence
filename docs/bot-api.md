@@ -46,7 +46,7 @@ Times are minutes after 8:00 AM:
 - Replies look like `{ "ok": true, "notice": "...", "date": "..." }`.
 
 **Access:**
-- Tech PIN sessions can't reach this API; the server gate allows them only `/tech` and `/api/tech`.
+- Tech PIN sessions, including the shared shop login (username `tech`), can't reach this API; the server gate allows them only `/tech` and `/api/tech`.
 - Only the actions above exist. PINs, deletes and pool-request approvals stay in the writer screen.
 - Schedule requests are a shared writer inbox (`board_schedule_requests`). Creating or acking one does not place a job and does not write to Tekmetric. Use `move` / `add-block` when the work is actually scheduled.
 

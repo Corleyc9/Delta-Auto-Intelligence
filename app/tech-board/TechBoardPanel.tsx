@@ -151,9 +151,9 @@ function EditBlock({ job, techs, days, dayStart, limit, unassigned, onSave, read
   );
 }
 
-function TicketDrawer({ job, latest, onClose, onSave, readOnly, techs, days, dayStart, limit, unassigned, ros, checkin, identifix, vin = "", bayScan = null }: {
+function TicketDrawer({ job, latest, onClose, onSave, readOnly, techs, days, dayStart, limit, unassigned, ros, checkin, identifix, vin = "", bayScan = null, detailsOnly = false }: {
   checkin?: Checkin | null; identifix?: IdentifixRequest | null; vin?: string; bayScan?: RoScanView | null;
-  job: Job; latest?: Update; onClose: () => void; readOnly: boolean; onSave: Act;
+  job: Job; latest?: Update; onClose: () => void; readOnly: boolean; onSave: Act; detailsOnly?: boolean;
   techs: Tech[]; days: string[]; dayStart: number; limit: number; unassigned: string; ros: SyncedRo[];
 }) {
   const [percent, setPercent] = useState(latest?.percentComplete?.toString() ?? "");
@@ -165,6 +165,24 @@ function TicketDrawer({ job, latest, onClose, onSave, readOnly, techs, days, day
     const chosen = issue ?? kind;
     await onSave({ action: "update", ro: job.ro, kind: chosen ?? "note", percentComplete: percent === "" ? null : Number(percent), comment, techEstimateHours: estimate === "" ? null : Number(estimate) });
     setSaved(`Saved${chosen ? ` · ${chosen}` : ""}`); setComment("");
+  }
+  if (detailsOnly) {
+    return (
+      <div className="modal-backdrop tb-drawer-backdrop" onClick={onClose}>
+        <aside className="tb-drawer" onClick={(event) => event.stopPropagation()} aria-label={`${jobTitle(job)} detail`}>
+          <button className="modal-close" onClick={onClose} aria-label="Close">×</button>
+          <p className="panel-kicker">{job.custom ? "CUSTOM BLOCK" : `RO#${job.roNumber || job.ro}`} · VIEW ONLY</p>
+          <h2>{job.custom ? (job.title || "Custom block") : (job.vehicle || "Vehicle not read")}</h2>
+          <ApptDetails info={job.apptInfo} />
+          {!job.custom && <dl className="tb-facts">
+            <div><dt>Customer</dt><dd>{job.customer || "—"}</dd></div>
+            <div><dt>Label</dt><dd>{job.label || "Unlabeled"}</dd></div>
+            <div><dt>Scheduled</dt><dd>{(job.durationMinutes / 60).toFixed(1)} h · {clock(dayStart, cardSpan(job.startMinute, job.durationMinutes).start)} – {clock(dayStart, cardSpan(job.startMinute, job.durationMinutes).end)}</dd></div>
+          </dl>}
+          <p className="tb-pinned-note">View only. The schedule cannot be changed from this sign-in.</p>
+        </aside>
+      </div>
+    );
   }
   return (
     <div className="modal-backdrop tb-drawer-backdrop" onClick={onClose}>
@@ -328,7 +346,41 @@ function RequestsPanel({ board, dayStart, limit, onSave, readOnly }: { board: Bo
   );
 }
 
-export default function TechBoardPanel({ initial, initialOpenRo }: { initial?: Board; initialOpenRo?: string }) {
+/** Read-only lists for the shop schedule sign-in: needs placing and time off, with no write controls. */
+function TechScheduleLists({ board, dayStart }: { board: Board; dayStart: number }) {
+  const techs = board.techs.filter((tech) => tech.active);
+  const name = (initials: string) => techs.find((tech) => tech.initials === initials)?.name ?? initials;
+  const needs = board.jobs.filter((item) => item.needsPlacing);
+  const parked = board.jobs.filter((item) => !item.custom && item.tech === board.unassigned);
+  return (
+    <div className="panel tb-requests" data-testid="tech-schedule-lists">
+      <div className="tb-requests-col">
+        <div className="tb-requests-head"><h3>Needs placing</h3></div>
+        {needs.length === 0 ? <p className="tb-empty">Every approved job is on a schedule.</p>
+          : <ul className="tb-list tb-needs-placing">{needs.map((item) => (
+            <li key={item.ro}><i style={{ background: "#e8a317" }} /><div><strong>{jobTitle(item)}</strong><span>{(item.durationMinutes / 60).toFixed(1)} h · {item.needsPlacing} · on the Unassigned column</span></div></li>
+          ))}</ul>}
+      </div>
+      <div className="tb-requests-col">
+        <div className="tb-requests-head"><h3>Unassigned</h3></div>
+        {parked.length === 0 ? <p className="tb-empty">Nothing is waiting in Unassigned.</p>
+          : <ul className="tb-list">{parked.map((item) => (
+            <li key={item.ro}><i style={{ background: BOARD_COLORS.ready }} /><div><strong>{jobTitle(item)}</strong><span>{item.vehicle}{(item.vehicle ? " · " : "")}{(item.durationMinutes / 60).toFixed(1)} h</span></div></li>
+          ))}</ul>}
+        <div className="tb-requests-head"><h3>Time off</h3></div>
+        {(board.timeOff ?? []).length === 0 ? <p className="tb-empty">No time off on the books.</p>
+          : <ul className="tb-list">{(board.timeOff ?? []).map((off) => (
+            <li key={off.id}><i style={{ background: BOARD_COLORS.timeOff }} /><div><strong>{name(off.initials)}</strong><span>{dayLabel(off.date)} · {off.allDay ? "All day" : `${clock(dayStart, off.startMinute)} – ${clock(dayStart, off.endMinute)}`}{off.reason ? ` · ${off.reason}` : ""}</span></div></li>
+          ))}</ul>}
+      </div>
+    </div>
+  );
+}
+
+export default function TechBoardPanel({ initial, initialOpenRo, mode = "writer", viewerInitials = "", onTechUpdate }: {
+  initial?: Board; initialOpenRo?: string; mode?: "writer" | "tech"; viewerInitials?: string;
+  onTechUpdate?: (body: Record<string, unknown>) => Promise<unknown>;
+}) {
   const [board, setBoard] = useState<Board | null>(initial ?? null);
   const [date, setDate] = useState<string | null>(initial?.date ?? null);
   const [openRo, setOpenRo] = useState<string | null>(initialOpenRo ?? null);
@@ -339,20 +391,22 @@ export default function TechBoardPanel({ initial, initialOpenRo }: { initial?: B
   const [notice, setNotice] = useState("");
   const suppressClickUntil = useRef(0); // a resize ends with a click on the column; ignore it
   const tap = useRef<{ x: number; y: number; t: number } | null>(null);
+  const techView = mode === "tech";
+  useEffect(() => { if (techView && initial) setBoard(initial); }, [techView, initial]);
 
   const load = useCallback((value?: string | null) => {
-    if (initial) return;
+    if (initial || mode === "tech") return;
     fetch(`/api/tech-board${value ? `?date=${value}` : ""}`, { cache: "no-store" })
       .then((response) => response.ok ? response.json() : Promise.reject(new Error("Could not load the Tech Board")))
       .then((payload: Board) => { setBoard(payload); setDate((current) => current ?? payload.date); })
       .catch((reason: Error) => setError(reason.message));
-  }, [initial]);
+  }, [initial, mode]);
   const boardRequest = boardScanRequest(board?.scanRequests ?? []);
   const scanHot = Boolean(boardRequest && scanRequestActive(boardRequest.status));
   useEffect(() => { load(date); const timer = setInterval(() => load(date), scanHot ? SCAN_REQUEST_POLL_MS : 60000); return () => clearInterval(timer); }, [load, date, scanHot]);
 
   async function act(body: Record<string, unknown>) {
-    if (initial) return false;
+    if (initial || mode === "tech") return false;
     setBusy(true); setError("");
     try {
       const response = await fetch("/api/tech-board", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, laneDate: body.laneDate ?? date }) });
@@ -461,18 +515,18 @@ export default function TechBoardPanel({ initial, initialOpenRo }: { initial?: B
         <div>
           <p className="panel-kicker">SHOP SCHEDULE</p>
           <h2>Tech Board</h2>
-          <p>Built day by day from the synced Tekmetric board. 8–10 AM is diag only. Drag a job to move it, drag its bottom edge to resize, tap + to add.</p>
+          <p>{techView ? "Every tech, every day on the board. View only — jobs cannot be moved, resized, or placed from this sign-in." : "Built day by day from the synced Tekmetric board. 8–10 AM is diag only. Drag a job to move it, drag its bottom edge to resize, tap + to add."}</p>
         </div>
         <div className="tb-heading-tools">
-          <div className="tb-bayscan-bar" data-testid="bayscan-board">
+          {!techView && <div className="tb-bayscan-bar" data-testid="bayscan-board">
             <button type="button" className="tb-bayscan-btn" data-testid="bayscan-board-button" disabled={Boolean(initial) || busy}
               onClick={() => void act({ action: "bayscan-scan-request" })}>Bay Scan</button>
             {boardRequest ? <p className="tb-bayscan-status" data-testid="bayscan-board-status" data-status={boardRequest.status} role="status">{boardScanStatusText(boardRequest)}</p> : null}
-          </div>
+          </div>}
           <div className="job-toolbar tb-toolbar">
-            <div className="tb-search" title="Find any synced Tekmetric RO (even with no approved labor) and add it to the board">
+            {!techView && <div className="tb-search" title="Find any synced Tekmetric RO (even with no approved labor) and add it to the board">
               <RoPicker ros={board.syncedRos ?? []} value={null} onPick={(item) => { if (item) setAddSlot({ tech: board.unassigned, minute: DIAG_END, ro: item }); }} />
-            </div>
+            </div>}
             <span className="tb-version" title="Build version">Build {board.version ?? APP_VERSION}</span>
             <button aria-label="Previous day" disabled={dayIndex <= 0} onClick={() => setDate(board.days[dayIndex - 1])}>‹</button>
             <button onClick={() => setDate(board.today && board.days.includes(board.today) ? board.today : board.days[0])}>Today</button>
@@ -480,14 +534,14 @@ export default function TechBoardPanel({ initial, initialOpenRo }: { initial?: B
             <select value={day} onChange={(event) => setDate(event.target.value)}>
               {board.days.map((value) => <option key={value} value={value}>{dayLabel(value)}{value === board.today ? " · Today" : ""}</option>)}
             </select>
-            <button disabled={busy} onClick={() => act({ action: "recompute" })}>{busy ? "Working…" : "Recompute"}</button>
+            {!techView && <button disabled={busy} onClick={() => act({ action: "recompute" })}>{busy ? "Working…" : "Recompute"}</button>}
           </div>
         </div>
       </div>
       {error && <p className="tech-board-error">{error}</p>}
       {notice && <p className="tb-notice" role="status">{notice}</p>}
-      <div className="panel tb-requests tb-schedule-panel"><ScheduleRequestBox requests={board.scheduleRequests ?? []} busy={busy} readOnly={Boolean(initial)}
-        onSubmit={(value) => act({ action: "schedule-request-add", ...value })} onDone={(value) => act({ action: "schedule-request-ack", ...value })} /></div>
+      {!techView && <div className="panel tb-requests tb-schedule-panel"><ScheduleRequestBox requests={board.scheduleRequests ?? []} busy={busy} readOnly={Boolean(initial)}
+        onSubmit={(value) => act({ action: "schedule-request-add", ...value })} onDone={(value) => act({ action: "schedule-request-ack", ...value })} /></div>}
       <div className="panel tb-board">
         <div className="tb-grid" style={{ gridTemplateColumns: `56px repeat(${lanes.length}, minmax(150px, 1fr))` }}>
           <div />
@@ -496,17 +550,17 @@ export default function TechBoardPanel({ initial, initialOpenRo }: { initial?: B
             const booked = count.reduce((sum, job) => sum + job.durationMinutes, 0);
             const off = offs.filter((item) => item.initials === lane.id);
             return <div key={lane.id} className="tb-col-head"><strong>{lane.name}</strong>
-              {lane.id !== board.unassigned && <button type="button" className="tb-head-add" disabled={Boolean(initial)} aria-label={`Add job for ${lane.name}`} onClick={() => setAddSlot({ tech: lane.id, minute: firstOpen(lane.id) })}>+ Add job</button>}<span>{lane.id === board.unassigned ? `${count.length} parked` : off.some((item) => item.allDay) ? "Off today" : `${(booked / 60).toFixed(1)} of ${(workMinutes / 60).toFixed(0)} h`}</span></div>;
+              {lane.id !== board.unassigned && !techView && <button type="button" className="tb-head-add" disabled={Boolean(initial)} aria-label={`Add job for ${lane.name}`} onClick={() => setAddSlot({ tech: lane.id, minute: firstOpen(lane.id) })}>+ Add job</button>}<span>{lane.id === board.unassigned ? `${count.length} parked` : off.some((item) => item.allDay) ? "Off today" : `${(booked / 60).toFixed(1)} of ${(workMinutes / 60).toFixed(0)} h`}</span></div>;
           })}
           {([[-120, "6–7 AM", "Front office", "Don't forget"], [-60, "7–8 AM", "", ""]] as const).map(([minute, time, name, hint]) => <Fragment key={`row-${minute}`}>
             <div className="tb-front-label"><b>{time}</b>{name && <span>{name}</span>}{hint && <span>{hint}</span>}</div>
             {lanes.map((lane) => <div key={`fo-${minute}-${lane.id}`} className={`tb-front ${minute === -60 ? "tb-early" : ""}`} style={{ minHeight: 60 * PX }}
-              onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const ro = event.dataTransfer.getData("text/ro");
+              onDragOver={(event) => { if (!techView) event.preventDefault(); }} onDrop={(event) => { if (techView) return; event.preventDefault(); const ro = event.dataTransfer.getData("text/ro");
                 if (ro) act({ action: "move", ro, tech: lane.id, laneDate: day, startMinute: minute }); }}>
               {early.filter((job) => job.tech === lane.id && rowOf(job) === minute).map((job) => { const info = roInfo(job); return (
-                <div key={job.ro} role="button" tabIndex={0} draggable className="tb-front-card" style={{ borderLeftColor: info.color }}
+                <div key={job.ro} role="button" tabIndex={0} draggable={!techView} className="tb-front-card" style={{ borderLeftColor: info.color }}
                   title={`${job.custom ? job.title : job.label} · ${time}`} onClick={() => setOpenRo(job.ro)} onKeyDown={(event) => { if (event.key === "Enter") setOpenRo(job.ro); }}
-                  onDragStart={(event) => { if (event.currentTarget.dataset.nodrag === "1") { event.preventDefault(); return; } event.dataTransfer.setData("text/ro", job.ro); event.dataTransfer.setData("text/offset", "0"); }}>
+                  onDragStart={(event) => { if (techView || event.currentTarget.dataset.nodrag === "1") { event.preventDefault(); return; } event.dataTransfer.setData("text/ro", job.ro); event.dataTransfer.setData("text/offset", "0"); }}>
                   <strong>{job.custom ? jobTitle(job) : roTitle(job.customer, job.roNumber || job.ro)}</strong><span>{job.custom ? job.note : job.vehicle}{!job.custom && job.jobName && /diag/i.test(job.jobName) ? " · Diag done ✓" : ""}</span>
                   {info.chip && <span className="tb-carried" style={{ background: "rgba(255,255,255,.08)", color: info.color, alignSelf: "flex-start" }}>{info.chip}</span>}
                   {!job.custom && <RequestedJobRow job={job} />}
@@ -520,12 +574,12 @@ export default function TechBoardPanel({ initial, initialOpenRo }: { initial?: B
             const unassigned = lane.id === board.unassigned;
             const jobs = todays.filter((job) => job.tech === lane.id).sort((a, b) => a.startMinute - b.startMinute);
             return (
-              <div key={lane.id} className={`tb-col ${unassigned ? "unassigned" : ""}`} style={{ height: dayMinutes * PX }}
-                onDragOver={(event) => event.preventDefault()} onDrop={(event) => onDrop(event, lane.id)}>
+              <div key={lane.id} className={`tb-col ${unassigned ? "unassigned" : ""} ${techView ? "view-only" : ""}`} style={{ height: dayMinutes * PX }}
+                onDragOver={(event) => { if (!techView) event.preventDefault(); }} onDrop={(event) => { if (!techView) onDrop(event, lane.id); }}>
                 {hours.slice(1, -1).map((minute) => <i key={minute} className="tb-hour" style={{ top: minute * PX }} />)}
                 {!unassigned && diagMinutes > 0 && <div className="tb-diag" style={{ height: diagMinutes * PX }} />}
                 {!unassigned && <div className="tb-diag-label" style={{ height: DIAG_END * PX }}><span>Diag only</span></div>}
-                {!unassigned && openSlots(lane.id).map((minute) => (
+                {!unassigned && !techView && openSlots(lane.id).map((minute) => (
                   <div key={`slot-${minute}`} role="button" tabIndex={0} className="tb-slot" data-minute={minute}
                     aria-label={`Add job for ${lane.name} at ${clock(dayStart, minute)}`} style={{ top: minute * PX + 1, height: 30 * PX - 2 }}
                     {...tapHandlers(() => setAddSlot({ tech: lane.id, minute }))}><span>+</span></div>
@@ -545,34 +599,34 @@ export default function TechBoardPanel({ initial, initialOpenRo }: { initial?: B
                   const nowMinute = (() => { const d = new Date(); return d.getHours() * 60 + d.getMinutes() - dayStart; })();
                   const stalled = !unassigned && !job.custom && day === board.days[0] && isStalled(job.startMinute, duration, nowMinute, (pct ?? 0) >= 100);
                   return (
-                    <div key={job.ro} role="button" tabIndex={0} draggable data-locked={isLockedJob(job) ? "1" : undefined} className={`tb-card ${job.custom ? "custom" : ""} ${isLockedJob(job) ? "locked" : ""} ${resizing?.ro === job.ro ? "resizing" : ""}`}
+                    <div key={job.ro} role="button" tabIndex={0} draggable={!techView} data-locked={isLockedJob(job) ? "1" : undefined} className={`tb-card ${job.custom ? "custom" : ""} ${isLockedJob(job) ? "locked" : ""} ${resizing?.ro === job.ro ? "resizing" : ""}`}
                       style={{ top, height, borderLeftColor: roInfo(job).color }}
                       onClick={() => { if (Date.now() >= suppressClickUntil.current) setOpenRo(job.ro); }}
                       onKeyDown={(event) => { if (event.key === "Enter") setOpenRo(job.ro); }}
-                      onDragStart={(event) => { if (event.currentTarget.dataset.nodrag === "1") { event.preventDefault(); return; } event.dataTransfer.setData("text/ro", job.ro); event.dataTransfer.setData("text/offset", String(event.clientY - event.currentTarget.getBoundingClientRect().top)); }}
+                      onDragStart={(event) => { if (techView || event.currentTarget.dataset.nodrag === "1") { event.preventDefault(); return; } event.dataTransfer.setData("text/ro", job.ro); event.dataTransfer.setData("text/offset", String(event.clientY - event.currentTarget.getBoundingClientRect().top)); }}
                       title={`${job.custom ? job.title : job.label} · ${clock(dayStart, span.start)} – ${clock(dayStart, span.end)}${span.lunch ? " (includes lunch)" : ""}`}>
                       {!unassigned && span.lunch && <span className="tb-card-lunch" aria-hidden="true" style={{ top: span.lunch.offset * PX - 2, height: span.lunch.minutes * PX }}><span>Lunch</span></span>}
                       <span className="tb-card-ro"><span className="tb-card-title">{job.custom ? jobTitle(job) : roTitle(job.customer, job.roNumber || job.ro)}</span>{job.carriedOver && <span className="tb-carried" title="Not finished yesterday; remaining time carried over">Carried over</span>}{(() => { const ix = identifixByRo.get(checkinRo(job)); return ix && ix.status !== "done" ? <span className="tb-carried tb-identifix-chip" title="Identifix lookup (assistant)">{requestStatusText(ix)}</span> : ix ? <span className="tb-carried tb-identifix-chip">Identifix ✓</span> : null; })()}{job.autoPlaced && job.placedBy === "auto" && <span className="tb-carried tb-auto" title="The board placed this approved job by itself (posted to Teams)">Auto-placed</span>}{job.tech !== board.unassigned && job.startMinute >= 0 && wallEnd(job.startMinute, job.durationMinutes) > dayWallLimit(480) && <span className="tb-carried tb-overflow" title="Runs past 5 PM — move or shorten something">Past 5 PM</span>}{(job.status === "preset" || isLockedJob(job)) && <span className="tb-carried tb-preset">{isLockedJob(job) ? "🔒 Customer coming" : "Pre-Set"}</span>}{job.custom && roInfo(job).chip && <span className="tb-carried" style={{ background: "rgba(255,255,255,.08)", color: roInfo(job).color }}>{roInfo(job).chip}</span>}{job.status === "waiting" && <span className="tb-carried" style={{ background: "rgba(255,255,255,.08)", color: cardColor(job) }}>{job.label.trim()}</span>}</span>
                       {apptSummary(job.apptInfo) && <span className="tb-card-appt" title={apptSummary(job.apptInfo)}>📋 {apptSummary(job.apptInfo)}</span>}
                       <span className="tb-card-vehicle">{job.custom ? [job.linkedRo ? job.title || job.vehicle : "", job.note].filter(Boolean).join(" · ") : job.vehicle}{(job.custom ? (job.note || job.linkedRo) : job.vehicle) ? " · " : ""}<span className="tb-card-hours">{hoursText(duration)}{pct !== null && !job.custom ? ` · ${pct}%` : ""}</span>{!unassigned && <span className="tb-card-time"> · {clock(dayStart, span.start)}–{clock(dayStart, span.end)}</span>}{job.loggedSeconds ? <span className="tb-card-logged"> · logged {(job.loggedSeconds / 3600).toFixed(1)}h</span> : null}{stalled && <span className="tb-carried tb-stalled">Running long</span>}</span>
-                      {!job.custom && <span className="tb-quick"
+                      {!job.custom && (!techView || (job.tech === viewerInitials && (isLockedJob(job) || (job.status !== "front-office" && job.startMinute > -120)))) && <span className="tb-quick"
                         onPointerDown={(event) => {
                           // Quick buttons must never start a card drag: disable dragging until the pointer is released anywhere.
                           const card = event.currentTarget.closest<HTMLElement>(".tb-card");
                           if (!card) return;
                           card.dataset.nodrag = "1"; card.draggable = false;
-                          window.addEventListener("pointerup", () => { delete card.dataset.nodrag; card.draggable = true; }, { once: true });
+                          window.addEventListener("pointerup", () => { delete card.dataset.nodrag; card.draggable = !techView; }, { once: true });
                         }}>
                         {[25, 50, 75].map((value) => (
                           <button key={value} type="button" draggable={false} className={pct === value ? "active" : ""} disabled={busy || Boolean(initial)}
                             aria-pressed={pct === value} aria-label={`Mark RO ${job.ro} ${value}% complete`}
-                            onClick={(event) => { event.stopPropagation(); act({ action: "update", ro: job.ro, kind: "note", percentComplete: value, comment: "", techEstimateHours: job.techEstimateHours }); }}>
+                            onClick={(event) => { event.stopPropagation(); const body = { action: "update", ro: job.ro, kind: "note", percentComplete: value, comment: "" }; if (techView) void onTechUpdate?.(body); else void act({ ...body, techEstimateHours: job.techEstimateHours }); }}>
                             {value}%
                           </button>
                         ))}
                       </span>}
                       {!job.custom && <RequestedJobRow job={job} />}
-                      {!unassigned && <span className="tb-resize" aria-label="Drag to change length" title="Drag to change length" onPointerDown={(event) => startResize(event, job)} onClick={(event) => event.stopPropagation()} />}
+                      {!unassigned && !techView && <span className="tb-resize" aria-label="Drag to change length" title="Drag to change length" onPointerDown={(event) => startResize(event, job)} onClick={(event) => event.stopPropagation()} />}
                     </div>
                   );
                 })}
@@ -582,15 +636,15 @@ export default function TechBoardPanel({ initial, initialOpenRo }: { initial?: B
         </div>
       </div>
       <p className="tb-footnote">8–10 AM = diag only. 12–1 PM is lunch. Amber = Pre-Set appointment (held at its time). Blue = time off. Times are Central.</p>
-      <div className="panel tb-requests tb-suggest-panel"><SuggestionBox mode="writer" suggestions={board.suggestions ?? []} busy={busy}
-        onSubmit={(value) => act({ action: "suggest-add", ...value })} onUpdate={(value) => act({ action: "suggest-update", ...value })} /></div>
-      <RequestsPanel board={view} dayStart={dayStart} limit={dayMinutes} onSave={act} readOnly={Boolean(initial)} />
-      {openJob && <TicketDrawer key={openJob.ro} job={openJob} latest={latest(openJob.ro)} readOnly={Boolean(initial)} onClose={() => setOpenRo(null)}
+      {!techView && <div className="panel tb-requests tb-suggest-panel"><SuggestionBox mode="writer" suggestions={board.suggestions ?? []} busy={busy}
+        onSubmit={(value) => act({ action: "suggest-add", ...value })} onUpdate={(value) => act({ action: "suggest-update", ...value })} /></div>}
+      {techView ? <TechScheduleLists board={view} dayStart={dayStart} /> : <RequestsPanel board={view} dayStart={dayStart} limit={dayMinutes} onSave={act} readOnly={Boolean(initial)} />}
+      {openJob && <TicketDrawer key={openJob.ro} job={openJob} latest={latest(openJob.ro)} readOnly={Boolean(initial) || techView} detailsOnly={techView} onClose={() => setOpenRo(null)}
         onSave={async (body) => { await act(body); if (body.action === "delete") setOpenRo(null); }}
         techs={techs} days={board.days} dayStart={dayStart} limit={dayMinutes} unassigned={board.unassigned} ros={board.syncedRos ?? []} checkin={(board.checkins ?? []).find((item) => item.ro === checkinRo(openJob))}
         identifix={latestByRo(board.identifixRequests ?? []).get(checkinRo(openJob)) ?? null} vin={board.roVins?.[checkinRo(openJob)] ?? ""}
         bayScan={board.roScans?.[checkinRo(openJob)] ?? null} />}
-      {addSlot && <AddForm slot={addSlot} board={view} dayStart={dayStart} limit={dayMinutes} onClose={() => setAddSlot(null)} onSave={act} readOnly={Boolean(initial)} />}
+      {addSlot && !techView && <AddForm slot={addSlot} board={view} dayStart={dayStart} limit={dayMinutes} onClose={() => setAddSlot(null)} onSave={act} readOnly={Boolean(initial)} />}
     </section>
   );
 }

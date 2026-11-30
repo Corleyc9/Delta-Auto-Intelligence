@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { SHARED_TECH_USERNAME } from "@/app/lib/tech-session";
 import { SCAN_REQUEST_POLL_MS, boardScanStatusText, scanRequestActive, type ScanRequestView } from "./bayscan";
-import { BOARD_COLORS, cardColor } from "./colors";
+import { cardColor } from "./colors";
 import { hiddenFromTech, wallEnd } from "./scheduler";
 import SuggestionBox from "./SuggestionBox";
 import { ApptDetails, apptSummary } from "./ApptDetails";
@@ -11,15 +12,17 @@ import { checkinRo, type Checkin } from "./dtc";
 import { latestByRo, type IdentifixRequest } from "./identifix";
 import { IdentifixResults } from "./IdentifixPanel";
 import type { Suggestion } from "./suggestions";
+import TechBoardPanel, { type Board } from "./TechBoardPanel";
 
-// /tech: a tech's own page, unlocked with their PIN. Shows only their column today, the open pool,
-// their % / ticket buttons and a time-off form. The server limits a tech session to /tech and /api/tech.
+// /tech: shop schedule (username tech) is the whole board, view only. A personal PIN still updates that tech's own jobs.
+// The server limits a tech session to /tech and /api/tech.
 
 type Job = { ro: string; roNumber?: string; jobName?: string; customer: string; vehicle: string; label: string; status: string; startMinute: number; durationMinutes: number;
   laborGuideHours: number; techEstimateHours?: number | null; apptKey?: string | null; apptInfo?: string | null; custom?: boolean; title?: string; linkedRo?: string | null; carriedOver?: boolean; detailUrl: string };
 type PoolJob = { ro: string; roNumber?: string; jobName?: string; customer: string; vehicle: string; label: string; hours: number; durationMinutes: number };
 type Data = {
   signedIn: boolean; version?: string; techs?: { initials: string; name: string }[];
+  sharedUsername?: string; scheduleLogin?: boolean; role?: "personal" | "shared"; schedule?: Board;
   today?: string; tech?: { initials: string; name: string; dayStartMinute: number }; jobs?: Job[]; pool?: PoolJob[];
   updates?: { ro: string; kind: string; percentComplete: number | null; comment?: string; createdAt?: string }[];
   timeOff?: { id: number; date: string; startMinute: number; endMinute: number; allDay: boolean; reason: string }[];
@@ -39,17 +42,13 @@ const hoursText = (minutes: number) => `${(Math.round(minutes / 6) / 10).toFixed
 const title = (job: { customer?: string; ro: string; roNumber?: string; jobName?: string; custom?: boolean; linkedRo?: string | null; title?: string }) =>
   job.custom && !job.linkedRo ? (job.title || "Custom block")
     : `${job.customer ? `${job.customer} · ` : ""}RO#${job.custom ? job.linkedRo : (job.roNumber || job.ro)}${!job.custom && job.jobName ? ` · ${job.jobName}` : ""}`;
-const TIMES = Array.from({ length: 37 }, (_, index) => index * 15);
-
 export default function TechPage({ initial }: { initial?: Data }) {
   const [data, setData] = useState<Data | null>(initial ?? null);
-  const [initials, setInitials] = useState("");
+  const [initials, setInitials] = useState(SHARED_TECH_USERNAME);
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [openRo, setOpenRo] = useState<string | null>(null);
-  const [off, setOff] = useState({ date: "", allDay: true, startMinute: 0, endMinute: 120, reason: "" });
-  const [notice, setNotice] = useState("");
 
   const load = useCallback(() => {
     if (initial) return;
@@ -76,26 +75,25 @@ export default function TechPage({ initial }: { initial?: Data }) {
         <div className="tech-login-card">
           <p className="panel-kicker">DELTA AUTO · TECH</p>
           <h1>Sign in</h1>
-          <label>Who are you?<select value={initials} onChange={(event) => setInitials(event.target.value)}>
-            <option value="">Pick your name</option>{(data.techs ?? []).map((tech) => <option key={tech.initials} value={tech.initials}>{tech.name}</option>)}</select></label>
+          <label>Username<input value={initials} autoComplete="username" onChange={(event) => setInitials(event.target.value.trim())} /></label>
           <label>PIN<input type="password" inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, ""))}
-            onKeyDown={(event) => { if (event.key === "Enter" && initials && pin) post({ action: "login", initials, pin }).then(() => setPin("")); }} /></label>
+            onKeyDown={(event) => { if (event.key === "Enter" && initials && pin) post({ action: "login", username: initials, initials, pin }).then(() => setPin("")); }} /></label>
+          <p className="tech-hint">Shop schedule is username {data.sharedUsername || SHARED_TECH_USERNAME}. Your own initials still open your jobs so you can mark % done.</p>
           {error && <p className="tech-error">{error}</p>}
-          <button className="tb-primary" disabled={busy || !initials || pin.length < 4} onClick={async () => { await post({ action: "login", initials, pin }); setPin(""); }}>Unlock my day</button>
+          <button className="tb-primary" disabled={busy || !initials || pin.length < 4} onClick={async () => { await post({ action: "login", username: initials, initials, pin }); setPin(""); }}>Open the schedule</button>
           <small>Build {data.version}</small>
         </div>
       </main>
     );
   }
   const tech = data.tech!;
+  const shared = data.role === "shared";
   const latest = (ro: string) => data.updates?.find((update) => update.ro === ro);
-  const requestFor = (ro: string) => data.requests?.find((request) => request.ro === ro);
-  const offToday = (data.timeOff ?? []).filter((item) => item.date >= (data.today ?? ""));
   return (
-    <main className="tech-page">
+    <main className="tech-page tech-schedule-page">
       <header className="tech-head">
-        <div><p className="panel-kicker">DELTA AUTO · TECH · Build {data.version}</p><h1>{tech.name}</h1>
-          <p>{new Date(`${data.today}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" })}</p></div>
+        <div><p className="panel-kicker">DELTA AUTO · TECH · Build {data.version}</p><h1>{shared ? "Shop schedule" : tech.name}</h1>
+          <p>{shared ? "View only. Every tech, every day." : new Date(`${data.today}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" })}</p></div>
         <div className="tech-head-actions">
           <div className="tb-bayscan-bar" data-testid="bayscan-tech">
             <button type="button" className="tb-bayscan-btn" data-testid="bayscan-tech-button" disabled={busy}
@@ -106,7 +104,8 @@ export default function TechPage({ initial }: { initial?: Data }) {
         </div>
       </header>
       {error && <p className="tech-error">{error}</p>}
-      <section className="tech-section">
+      {data.schedule && <TechBoardPanel mode="tech" viewerInitials={shared ? "" : tech.initials} initial={data.schedule} onTechUpdate={(body) => post(body)} />}
+      {!shared && <section className="tech-section">
         <h2>My day</h2>
         {(data.jobs ?? []).length === 0 && <p className="tb-empty">Nothing on your column today.</p>}
         <ul className="tech-jobs">{(data.jobs ?? []).filter((job) => !hiddenFromTech(job)).map((job) => {
@@ -127,39 +126,10 @@ export default function TechPage({ initial }: { initial?: Data }) {
             </li>
           );
         })}</ul>
-      </section>
-      <section className="tech-section">
-        <h2>Open jobs</h2>
-        {(data.pool ?? []).length === 0 && <p className="tb-empty">No unassigned jobs right now.</p>}
-        <ul className="tech-pool">{(data.pool ?? []).map((job) => {
-          const request = requestFor(job.ro);
-          return (
-            <li key={job.ro}><div><strong>{title(job)}</strong><span>{job.vehicle}{job.label ? ` · ${job.label}` : ""} · {job.hours > 0 ? `${job.hours.toFixed(1)}h` : hoursText(job.durationMinutes)}</span></div>
-              {request ? <span className={`tech-status ${request.status}`}>{request.status === "pending" ? "Requested · pending" : request.status === "approved" ? "Approved" : "Declined"}</span>
-                : <button className="tb-primary" disabled={busy} onClick={() => post({ action: "pool-request", ro: job.ro })}>Request this job</button>}</li>
-          );
-        })}</ul>
-        {(data.requests ?? []).filter((request) => !(data.pool ?? []).some((job) => job.ro === request.ro)).map((request) => (
-          <p key={request.id} className="tech-request-line">RO#{request.ro}: <span className={`tech-status ${request.status}`}>{request.status === "approved" ? "Approved · on your column" : request.status === "declined" ? "Declined" : "Pending"}</span></p>))}
-      </section>
-      <section className="tech-section">
+      </section>}
+      {!shared && <section className="tech-section">
         <SuggestionBox mode="tech" suggestions={data.suggestions ?? []} busy={busy} onSubmit={(value) => post({ action: "suggest", ...value })} />
-      </section>
-      <section className="tech-section">
-        <h2>Request time off</h2>
-        <div className="tb-fields">
-          <label>Date<input type="date" value={off.date} min={data.today} onChange={(event) => setOff({ ...off, date: event.target.value })} /></label>
-          <label className="tb-check"><input type="checkbox" checked={off.allDay} onChange={(event) => setOff({ ...off, allDay: event.target.checked })} /> All day</label>
-          {!off.allDay && <>
-            <label>From<select value={off.startMinute} onChange={(event) => setOff({ ...off, startMinute: Number(event.target.value) })}>{TIMES.map((m) => <option key={m} value={m}>{clock(tech.dayStartMinute, m)}</option>)}</select></label>
-            <label>To<select value={off.endMinute} onChange={(event) => setOff({ ...off, endMinute: Number(event.target.value) })}>{TIMES.map((m) => <option key={m} value={m}>{clock(tech.dayStartMinute, m)}</option>)}</select></label>
-          </>}
-        </div>
-        <label className="tb-comment">Reason<input value={off.reason} onChange={(event) => setOff({ ...off, reason: event.target.value })} placeholder="Doctor, vacation…" /></label>
-        <button className="tb-primary" disabled={busy || !off.date} onClick={async () => { if (await post({ action: "timeoff", ...off })) { setNotice("Time off added. The writers can see it."); setOff({ ...off, reason: "" }); } }}>Request time off</button>
-        {notice && <p className="tech-ok">{notice}</p>}
-        <ul className="tb-list">{offToday.map((item) => <li key={item.id}><i style={{ background: BOARD_COLORS.timeOff }} /><div><strong>{item.date}</strong><span>{item.allDay ? "All day" : `${clock(tech.dayStartMinute, item.startMinute)} – ${clock(tech.dayStartMinute, item.endMinute)}`}{item.reason ? ` · ${item.reason}` : ""}</span></div></li>)}</ul>
-      </section>
+      </section>}
     </main>
   );
 }
