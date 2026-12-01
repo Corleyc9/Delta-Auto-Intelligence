@@ -44,12 +44,14 @@ test("diag with a Tekmetric tech lands in the 8–10 window; an unassigned diag 
   assert.equal(open.tech, "UN");
 });
 
-test("no tech assigned or the assigned tech's day is full → Needs placing (Unassigned, today), never a later day", () => {
+test("no tech assigned stays in Needs placing; a full day overflows onto that tech's next shop day", () => {
   const hybrid = live(schedule([ro("40003", "Hybrid inverter diag", 1)], [], techs, opts), "40003");
   assert.equal(hybrid.tech, "UN"); assert.match(hybrid.needsPlacing, /not assigned/);
   const full = [{ ro: "C-1", tech: "SW", laneDate: "2026-11-04", position: 0, startMinute: 120, pinned: true, placedBy: "writer", custom: true, title: "Big job", durationMinutes: 360 }];
   const job = live(schedule([ro("40004", "Engine swap", 3, {}, { techInitials: "SW", technician: "Stacy" })], full, techs, opts), "40004");
-  assert.equal(job.tech, "UN"); assert.equal(job.laneDate, "2026-11-04"); assert.match(job.needsPlacing, /full/);
+  assert.equal(job.tech, "SW");
+  assert.equal(job.laneDate, "2026-11-05");
+  assert.equal(job.needsPlacing ?? null, null);
 });
 
 test("never overlaps a yellow Tekmetric appointment", () => {
