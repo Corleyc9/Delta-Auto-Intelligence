@@ -2,6 +2,7 @@ import { requireApiUser } from "@/app/chatgpt-auth";
 import { isEmptyJobBoard } from "@/app/lib/snapshot-guards";
 import { ensureSchema } from "@/db/ensure-schema";
 import { runtimeEnv } from "@/app/lib/runtime";
+import { sanitizeReaderJob } from "@/app/tech-board/job-detail";
 import { initializeTechBoard, recomputeTechBoard, saveTekSchedule } from "@/app/tech-board/store";
 
 type RepairOrder = {
@@ -96,14 +97,8 @@ export async function POST(request: Request) {
     vin: /^[A-HJ-NPR-Z0-9]{17}$/.test(String((item as Record<string, unknown>).vin || "").toUpperCase()) ? String((item as Record<string, unknown>).vin).toUpperCase() : "",
     year: String((item as Record<string, unknown>).year || "").slice(0, 4), make: String((item as Record<string, unknown>).make || "").slice(0, 40),
     model: String((item as Record<string, unknown>).model || "").slice(0, 80),
-    // Optional job-level detail from the reader: [{ jobId, name, technician, techInitials, hours, order, completed, loggedSeconds }].
-    ...(Array.isArray((item as Record<string, unknown>).jobs) ? { jobs: ((item as Record<string, unknown>).jobs as Record<string, unknown>[]).slice(0, 30).map((job, index) => ({
-      jobId: String(job.jobId ?? job.id ?? index + 1).slice(0, 40), name: String(job.name ?? "").slice(0, 80),
-      techInitials: job.techInitials ? String(job.techInitials).slice(0, 4).toUpperCase() : null,
-      hours: Math.max(0, Number(job.hours) || 0), order: Number(job.order) || index + 1, completed: Boolean(job.completed),
-      technician: job.technician ? String(job.technician).slice(0, 60) : null,
-      authorized: job.authorized === true,
-      loggedSeconds: Number.isFinite(Number(job.loggedSeconds)) && job.loggedSeconds !== null ? Math.max(0, Math.round(Number(job.loggedSeconds))) : null })) } : {}),
+    // Optional job-level detail from the reader, including concern, partsStatus, and laborLines.
+    ...(Array.isArray((item as Record<string, unknown>).jobs) ? { jobs: ((item as Record<string, unknown>).jobs as Record<string, unknown>[]).slice(0, 30).map((job, index) => sanitizeReaderJob(job, index)) } : {}),
   })).filter((item) => item.roNumber && item.customer);
 
   if (isEmptyJobBoard(repairOrders)) {
