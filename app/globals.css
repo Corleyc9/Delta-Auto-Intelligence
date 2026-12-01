@@ -1110,6 +1110,7 @@ body {
 .tb-resize::after { content: ""; position: absolute; left: 50%; bottom: 3px; width: 26px; height: 3px; margin-left: -13px; border-radius: 3px; background: rgba(255,255,255,.18); }
 .tb-card:hover .tb-resize::after { background: rgba(255,255,255,.45); }
 .tb-col { cursor: copy; }
+.tb-col.view-only { cursor: default; }
 .tb-lunch { position: absolute; left: 0; right: 0; background: repeating-linear-gradient(135deg, rgba(255,255,255,.04) 0 6px, transparent 6px 12px), rgba(11,18,25,.86); border-top: 1px solid rgba(52,58,64,.65); border-bottom: 1px solid rgba(52,58,64,.65); display: grid; place-items: center; z-index: 2; pointer-events: none; }
 .tb-lunch span { color: var(--dim); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
 .tb-timeoff { position: absolute; left: 4px; right: 4px; z-index: 2; padding: 8px 10px; border-radius: 8px; color: #fff; display: flex; flex-direction: column; gap: 2px; font-size: 12px; opacity: .92; cursor: default; }
@@ -1182,6 +1183,8 @@ body {
 .tb-wide { grid-column: 1 / -1; }
 .tb-pin-input { width: 92px; }
 .tech-page { max-width: 720px; margin: 0 auto; padding: 18px 14px 60px; color: #e8eef4; }
+.tech-page.tech-schedule-page { max-width: none; width: 100%; }
+.tech-hint { color: var(--muted, #9aa7b2); font-size: 13px; margin: 0; }
 .tech-login { min-height: 100vh; display: flex; align-items: center; justify-content: center; }
 .tech-login-card { width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 12px; padding: 24px; border-radius: 14px; background: #111c27; border: 1px solid rgba(255,255,255,.1); }
 .tech-login-card label, .tech-section label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }

@@ -3,36 +3,48 @@ import { headers } from "next/headers";
 import { runtimeEnv } from "@/app/lib/runtime";
 import { APP_VERSION } from "@/app/lib/version";
 import {
-  clearTechCookie, createTechCookie, hashPin, readTechSession, sessionSecretFrom, timingSafeEqual, validPin,
+  SHARED_TECH_USERNAME, clearTechCookie, createTechCookie, hashPin, isSharedTechUsername, readTechSession,
+  schedulePinFrom, sessionSecretFrom, sharedTechVersion, techWriteAllowed, timingSafeEqual, validPin,
 } from "@/app/lib/tech-session";
 import { UNASSIGNED, chicagoDate, hiddenFromTech, shopDays } from "@/app/tech-board/scheduler";
 import { newSuggestion } from "@/app/tech-board/suggestions";
 import { addSuggestion, loadSuggestions } from "@/app/tech-board/store";
 import { recordSuggestionEvent, recordUpdateEvent } from "@/app/tech-board/events";
 import { sendInstant } from "@/app/tech-board/teams-notify";
-import { applyRipple } from "@/app/tech-board/actions";
+import { applyRipple, boardPayload } from "@/app/tech-board/actions";
+import { techScheduleFrom } from "@/app/tech-board/tech-schedule";
 import { boardScanRequest, type ScanRequestView } from "@/app/tech-board/bayscan";
 import { createScanRequest, loadScanRequestViews } from "@/app/tech-board/bayscan-request";
 import { loadIdentifixRequests, loadCheckins, initializeTechBoard, loadJobs, loadLatestUpdates, loadPoolRequests, loadTechs, loadTimeOff, pinRow, recomputeTechBoard, techBoardDb } from "@/app/tech-board/store";
 
-// /tech API: a tech signed in with their own PIN sees and changes only their own work.
+// /tech API: a personal PIN updates only that tech's own jobs. The shared shop login (username tech,
+// Worker secret TECH_SCHEDULE_PIN) can see the whole schedule and cannot change it.
 // Board-only (D1). Nothing is ever written to Tekmetric.
 
 const MAX_FAILS = 5;
 const LOCK_MINUTES = 15;
-const minutes = (value: unknown) => Math.max(0, Math.min(24 * 60, Math.round((Number(value) || 0) / 15) * 15));
-const isDate = (value: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ""));
 
-async function session(db: Awaited<ReturnType<typeof techBoardDb>>) {
+type TechWho = { initials: string; role: "personal" | "shared" };
+
+async function shopPin() {
+  return schedulePinFrom(await runtimeEnv().catch(() => ({})) as Record<string, unknown>);
+}
+
+async function session(db: Awaited<ReturnType<typeof techBoardDb>>): Promise<TechWho | null> {
   const secret = sessionSecretFrom(await runtimeEnv().catch(() => ({})));
   const current = await readTechSession((await headers()).get("cookie"), secret);
   if (!current) return null;
+  if (current.role === "shared") {
+    const pin = await shopPin();
+    if (!pin || (await sharedTechVersion(pin)) !== current.version) return null;
+    return { initials: SHARED_TECH_USERNAME, role: "shared" };
+  }
   const row = await pinRow(db, current.initials);
   // A changed or cleared PIN invalidates older sessions.
-  return row && String(row.updated_at) === current.version ? current.initials : null;
+  return row && String(row.updated_at) === current.version ? { initials: current.initials, role: "personal" } : null;
 }
 
-async function techPayload(db: Awaited<ReturnType<typeof techBoardDb>>, initials: string) {
+async function techPayload(db: Awaited<ReturnType<typeof techBoardDb>>, initials: string, role: TechWho["role"] = "personal") {
   const today = shopDays(chicagoDate(new Date()), 1)[0];
   const [techs, jobs, updates, timeOff, requests] = await Promise.all([loadTechs(db), loadJobs(db), loadLatestUpdates(db), loadTimeOff(db), loadPoolRequests(db, true)]);
   const tech = techs.find((item) => item.initials === initials);
@@ -57,18 +69,22 @@ async function techPayload(db: Awaited<ReturnType<typeof techBoardDb>>, initials
     suggestions: await loadSuggestions(db, initials),
     requests: requests.filter((request) => request.tech === initials).map((request) => ({ id: request.id, ro: request.ro, status: request.status, createdAt: request.createdAt })),
     scanRequest: boardScanRequest(await loadScanRequestViews(db as never, new Date().toISOString())) as ScanRequestView | null,
+    role, readOnly: true, schedule: techScheduleFrom(await boardPayload(db)),
   };
 }
 
 export async function GET() {
   const db = await techBoardDb();
   await initializeTechBoard(db);
-  const initials = await session(db);
-  if (!initials) {
+  const who = await session(db);
+  if (!who) {
     const techs = await loadTechs(db);
-    return Response.json({ signedIn: false, version: APP_VERSION, techs: techs.filter((tech) => tech.active).map((tech) => ({ initials: tech.initials, name: tech.name })) });
+    return Response.json({
+      signedIn: false, version: APP_VERSION, sharedUsername: SHARED_TECH_USERNAME, scheduleLogin: Boolean(await shopPin()),
+      techs: techs.filter((tech) => tech.active).map((tech) => ({ initials: tech.initials, name: tech.name })),
+    });
   }
-  return Response.json({ signedIn: true, ...(await techPayload(db, initials)) });
+  return Response.json({ signedIn: true, ...(await techPayload(db, who.initials, who.role)) });
 }
 
 export async function POST(request: Request) {
@@ -77,7 +93,29 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => ({})) as Record<string, unknown>;
   const now = new Date();
   if (body.action === "login") {
-    const initials = String(body.initials || "");
+    const initials = String(body.username || body.initials || "").trim();
+    if (isSharedTechUsername(initials)) {
+      const pin = await shopPin();
+      if (!pin) return Response.json({ error: "Shop schedule sign-in is not set up yet." }, { status: 503 });
+      const row = await pinRow(db, SHARED_TECH_USERNAME);
+      if (row?.locked_until && Date.parse(String(row.locked_until)) > now.getTime()) {
+        return Response.json({ error: "Too many tries. Wait 15 minutes or ask a writer." }, { status: 429 });
+      }
+      const ok = validPin(body.pin) && timingSafeEqual(String(body.pin), pin);
+      if (!ok) {
+        const fails = Number(row?.failed_attempts || 0) + 1;
+        const locked = fails >= MAX_FAILS ? new Date(now.getTime() + LOCK_MINUTES * 60000).toISOString() : null;
+        await db.prepare(`INSERT INTO tech_pins (initials, salt, pin_hash, iterations, failed_attempts, locked_until, updated_at)
+          VALUES (?, 'env', 'env', 0, ?, ?, ?) ON CONFLICT(initials) DO UPDATE SET failed_attempts = excluded.failed_attempts,
+          locked_until = excluded.locked_until`).bind(SHARED_TECH_USERNAME, fails >= MAX_FAILS ? 0 : fails, locked, now.toISOString()).run();
+        return Response.json({ error: "Wrong PIN" }, { status: 401 });
+      }
+      await db.prepare(`UPDATE tech_pins SET failed_attempts = 0, locked_until = NULL WHERE initials = ?`).bind(SHARED_TECH_USERNAME).run();
+      const secret = sessionSecretFrom(await runtimeEnv().catch(() => ({})));
+      if (!secret) return Response.json({ error: "Sign-in is not configured" }, { status: 500 });
+      return Response.json({ signedIn: true, ...(await techPayload(db, SHARED_TECH_USERNAME, "shared")) },
+        { headers: { "Set-Cookie": await createTechCookie(secret, SHARED_TECH_USERNAME, await sharedTechVersion(pin), Date.now(), "shared") } });
+    }
     const row = await pinRow(db, initials);
     if (!row) return Response.json({ error: "No PIN is set for this tech yet. Ask a writer." }, { status: 401 });
     if (row.locked_until && Date.parse(String(row.locked_until)) > now.getTime()) {
@@ -93,15 +131,16 @@ export async function POST(request: Request) {
     await db.prepare(`UPDATE tech_pins SET failed_attempts = 0, locked_until = NULL WHERE initials = ?`).bind(initials).run();
     const secret = sessionSecretFrom(await runtimeEnv().catch(() => ({})));
     if (!secret) return Response.json({ error: "Sign-in is not configured" }, { status: 500 });
-    return Response.json({ signedIn: true, ...(await techPayload(db, initials)) },
+    return Response.json({ signedIn: true, ...(await techPayload(db, initials, "personal")) },
       { headers: { "Set-Cookie": await createTechCookie(secret, initials, String(row.updated_at)) } });
   }
   if (body.action === "logout") return Response.json({ signedIn: false }, { headers: { "Set-Cookie": clearTechCookie() } });
 
-  const initials = await session(db);
-  if (!initials) return Response.json({ error: "Sign in with your PIN" }, { status: 401 });
+  const who = await session(db);
+  if (!who) return Response.json({ error: "Sign in with your PIN" }, { status: 401 });
+  if (!techWriteAllowed(body.action, who.role)) return Response.json({ error: "The shop schedule is view only." }, { status: 403 });
+  const initials = who.initials;
   const stamp = now.toISOString();
-  const today = shopDays(chicagoDate(now), 1)[0];
   const jobs = await loadJobs(db);
   if (body.action === "update") {
     // Only the tech's own jobs.
@@ -121,11 +160,6 @@ export async function POST(request: Request) {
     const techName = (await loadTechs(db)).find((tech) => tech.initials === initials)?.name || initials;
     await sendInstant(db, await recordUpdateEvent(db as never, { job, techName, kind: kinds.includes(String(body.kind)) ? String(body.kind) : "note", percent: pct,
       comment: String(body.comment || ""), source: "tech", now: stamp }).catch(() => null)).catch(() => undefined);
-  } else if (body.action === "pool-request") {
-    const job = jobs.find((item) => item.ro === String(body.ro) && item.tech === UNASSIGNED && !item.custom && !item.hidden);
-    if (!job) return Response.json({ error: "That job is no longer open" }, { status: 409 });
-    const dup = await db.prepare(`SELECT id FROM board_pool_requests WHERE ro = ? AND tech = ? AND status = 'pending'`).bind(job.ro, initials).first();
-    if (!dup) await db.prepare(`INSERT INTO board_pool_requests (ro, tech, status, note, created_at) VALUES (?, ?, 'pending', '', ?)`).bind(job.ro, initials, stamp).run();
   } else if (body.action === "suggest") {
     // Submitter always comes from the PIN session; a typed name is ignored.
     const value = newSuggestion(body, { tech: initials });
@@ -137,17 +171,8 @@ export async function POST(request: Request) {
     // No RO is attached. One active request at a time. Does not create an RO.
     const saved = await createScanRequest(db as never, { ro: "", requestedBy: `Tech ${initials}` }, stamp);
     if ("error" in saved) return Response.json({ error: saved.error }, { status: saved.status });
-  } else if (body.action === "timeoff") {
-    // Applies immediately to the tech's own column and shows in the writers' Requests list.
-    if (!isDate(body.date) || String(body.date) < today) return Response.json({ error: "Pick today or a later date" }, { status: 400 });
-    const allDay = Boolean(body.allDay);
-    const start = allDay ? 0 : minutes(body.startMinute);
-    const end = allDay ? 0 : Math.max(start + 15, minutes(body.endMinute));
-    await db.prepare(`INSERT INTO tech_time_off (initials, date, start_minute, end_minute, all_day, reason, created_by, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(initials, String(body.date), start, end, allDay ? 1 : 0, String(body.reason || "").slice(0, 300), `Tech ${initials}`, stamp).run();
-    await recomputeTechBoard(db);
   } else {
-    return Response.json({ error: "Unknown action" }, { status: 400 });
+    return Response.json({ error: "The shop schedule is view only." }, { status: 403 });
   }
   if (body.action === "update") {
     await recomputeTechBoard(db);
@@ -155,5 +180,5 @@ export async function POST(request: Request) {
     const own = (await loadJobs(db)).find((item) => item.ro === String(body.ro) && item.tech === initials);
     if (own && await applyRipple(db, own.ro, stamp)) await recomputeTechBoard(db);
   }
-  return Response.json({ signedIn: true, ...(await techPayload(db, initials)) });
+  return Response.json({ signedIn: true, ...(await techPayload(db, initials, who.role)) });
 }

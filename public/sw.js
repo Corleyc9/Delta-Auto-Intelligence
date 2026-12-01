@@ -1,6 +1,7 @@
-const CACHE = "delta-auto-shell-v1";
+const CACHE = "delta-auto-shell-v2";
 const SHELL = [
   "/",
+  "/tech",
   "/manifest.webmanifest",
   "/favicon.svg",
   "/icons/icon-192.png",
@@ -36,14 +37,12 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (request.mode === "navigate") {
+    // Keep each page under its own URL. A failed /tech open must not be replaced with the dashboard login cached as "/".
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put("/", copy));
-          return response;
-        })
-        .catch(() => caches.match("/")),
+      fetch(request).catch(async () => {
+        const cache = await caches.open(CACHE);
+        return (await cache.match(url.pathname)) || (await cache.match("/tech")) || Response.error();
+      }),
     );
     return;
   }

@@ -18,7 +18,8 @@ export default function PwaSetup() {
       ("standalone" in navigator &&
         Boolean((navigator as Navigator & { standalone?: boolean }).standalone));
     const dismissed = window.localStorage.getItem("delta-install-help-dismissed");
-    setShowInstallHelp(isIos && !isStandalone && dismissed !== "yes");
+    const onTechPin = window.location.pathname === "/tech" || window.location.pathname === "/tech/";
+    setShowInstallHelp(isIos && !isStandalone && dismissed !== "yes" && onTechPin);
   }, []);
 
   if (!showInstallHelp) return null;

@@ -4,10 +4,45 @@
 export const TECH_COOKIE = "delta_tech_session";
 export const TECH_SESSION_SECONDS = 12 * 60 * 60;
 export const PIN_ITERATIONS = 100_000;
+/** Shared shop-schedule login. The secret itself is only the Worker secret TECH_SCHEDULE_PIN. */
+export const SHARED_TECH_USERNAME = "tech";
+export const TECH_SCHEDULE_PIN_ENV = "TECH_SCHEDULE_PIN";
 const enc = new TextEncoder();
 const hex = (bytes: ArrayBuffer | Uint8Array) => Array.from(new Uint8Array(bytes as ArrayBuffer), (b) => b.toString(16).padStart(2, "0")).join("");
 
 export function validPin(pin: unknown) { return /^\d{4,8}$/.test(String(pin ?? "")); }
+
+export function isSharedTechUsername(value: unknown) {
+  return String(value ?? "").trim().toLowerCase() === SHARED_TECH_USERNAME;
+}
+
+/** 4–8 digit shop PIN from the Worker secret. Empty when unset or not a PIN, so nothing is ever hardcoded. */
+export function schedulePinFrom(env: Record<string, unknown>) {
+  const pin = typeof env[TECH_SCHEDULE_PIN_ENV] === "string" ? env[TECH_SCHEDULE_PIN_ENV].trim() : "";
+  return validPin(pin) ? pin : "";
+}
+
+/**
+ * Installed-app launch (Add to Home Screen). iOS reports navigator.standalone;
+ * other browsers report display-mode standalone or fullscreen.
+ */
+export function isStandaloneLaunch(standalone: boolean | undefined, displayMode = "") {
+  return Boolean(standalone) || displayMode === "standalone" || displayMode === "fullscreen";
+}
+
+/** Personal PIN sessions may update their own jobs and send suggestions. The shared shop login may not. Bay Scan stays for both. */
+export function techWriteAllowed(action: unknown, role: "personal" | "shared" = "personal") {
+  const name = String(action || "");
+  if (name === "login" || name === "logout" || name === "bayscan-scan-request") return true;
+  if (role === "shared") return false;
+  return name === "update" || name === "suggest";
+}
+
+/** Changes when TECH_SCHEDULE_PIN changes, so old shop sessions stop working. Not the PIN itself. */
+export async function sharedTechVersion(pin: string) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(`tech-schedule:${pin}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", key, enc.encode("shared-tech"))).slice(0, 16);
+}
 
 export function newSalt() { return hex(crypto.getRandomValues(new Uint8Array(16))); }
 
@@ -31,12 +66,19 @@ async function hmac(secret: string, value: string) {
 const b64 = (value: string) => btoa(value).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const unb64 = (value: string) => atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4));
 
-/** `version` = the tech's PIN row updated_at, so changing/clearing a PIN signs every old session out. */
-export async function createTechCookie(secret: string, initials: string, version: string, now = Date.now()) {
-  const encoded = b64(JSON.stringify({ t: initials, v: version, exp: now + TECH_SESSION_SECONDS * 1000 }));
-  return `${TECH_COOKIE}=${encoded}.${await hmac(secret, encoded)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${TECH_SESSION_SECONDS}`;
+/**
+ * `version` = the tech's PIN row updated_at, so changing/clearing a PIN signs every old session out.
+ * Shared shop sessions pass role "shared"; the version is sharedTechVersion, not a database row.
+ * SameSite=Lax so iOS keeps the cookie when the home-screen icon opens the app (Strict is dropped on that launch).
+ */
+export async function createTechCookie(secret: string, initials: string, version: string, now = Date.now(), role: "personal" | "shared" = "personal") {
+  const payload = role === "shared"
+    ? { t: initials, v: version, exp: now + TECH_SESSION_SECONDS * 1000, role }
+    : { t: initials, v: version, exp: now + TECH_SESSION_SECONDS * 1000 };
+  const encoded = b64(JSON.stringify(payload));
+  return `${TECH_COOKIE}=${encoded}.${await hmac(secret, encoded)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${TECH_SESSION_SECONDS}`;
 }
-export const clearTechCookie = () => `${TECH_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`;
+export const clearTechCookie = () => `${TECH_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
 
 export function cookieFrom(header: string | null, name: string) {
   for (const part of String(header || "").split(";")) {
@@ -46,13 +88,14 @@ export function cookieFrom(header: string | null, name: string) {
   return "";
 }
 
-export async function readTechSession(cookieHeader: string | null, secret: string, now = Date.now()) {
+export async function readTechSession(cookieHeader: string | null, secret: string, now = Date.now()): Promise<{ initials: string; version: string; role?: "shared" } | null> {
   if (!secret) return null;
   const [encoded, sig] = cookieFrom(cookieHeader, TECH_COOKIE).split(".");
   if (!encoded || !sig || !timingSafeEqual(sig, await hmac(secret, encoded))) return null;
   try {
-    const payload = JSON.parse(unb64(encoded)) as { t?: string; v?: string; exp?: number };
+    const payload = JSON.parse(unb64(encoded)) as { t?: string; v?: string; exp?: number; role?: string };
     if (!payload.t || !payload.exp || payload.exp < now) return null;
+    if (payload.role === "shared") return { initials: payload.t, version: String(payload.v || ""), role: "shared" as const };
     return { initials: payload.t, version: String(payload.v || "") };
   } catch { return null; }
 }
