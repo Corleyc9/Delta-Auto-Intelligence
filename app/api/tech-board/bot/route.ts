@@ -4,9 +4,11 @@ import { boardAction, boardPayload } from "@/app/tech-board/actions";
 import { chicagoDate, shopDays } from "@/app/tech-board/scheduler";
 import { parseJobDetail } from "@/app/tech-board/job-detail";
 import { recordSuggestionEvent } from "@/app/tech-board/events";
+import { clampWindowMinutes, dueStartBlocks, marksForIds } from "@/app/tech-board/start-pings";
+import { shopClock } from "@/app/tech-board/shop-time";
 import { suggestionUpdate } from "@/app/tech-board/suggestions";
 import { sendInstant } from "@/app/tech-board/teams-notify";
-import { claimIdentifixRequest, finishIdentifixRequest, getIdentifixRequest, initializeTechBoard, loadIdentifixRequests, loadJobs, loadScheduleRequests, loadSuggestions, recomputeTechBoard, techBoardDb } from "@/app/tech-board/store";
+import { claimIdentifixRequest, finishIdentifixRequest, getIdentifixRequest, initializeTechBoard, loadIdentifixRequests, loadJobs, loadLatestUpdates, loadScheduleRequests, loadStartPings, loadSuggestions, loadTechs, recomputeTechBoard, saveStartPings, techBoardDb } from "@/app/tech-board/store";
 import { parseIdentifixResult } from "@/app/tech-board/identifix";
 
 const IDENTIFIX_BOT_ACTIONS = ["list-identifix-requests", "claim-identifix-request", "post-identifix-result", "fail-identifix-request"];
@@ -95,6 +97,30 @@ export async function POST(request: Request) {
     await db.prepare(`UPDATE board_suggestions SET status = ?, reply = ?, updated_at = ? WHERE id = ?`).bind(value.status, value.reply, now, value.id).run();
     await sendInstant(db, await recordSuggestionEvent(db as never, { change: "update", id: value.id, submitter: current.submitter, source: current.source, text: current.text, status: value.status, reply: value.reply, now }).catch(() => null));
     return Response.json({ ok: true, suggestion: { id: value.id, who: current.submitter, when: current.createdAt, text: current.text, status: value.status, reply: value.reply } });
+  }
+  if (String(body.action) === "due-starts") {
+    const windowMinutes = clampWindowMinutes(body.windowMinutes);
+    if (windowMinutes === null) return Response.json({ error: "windowMinutes must be an integer from 1 to 120" }, { status: 400 });
+    const db = await techBoardDb();
+    await initializeTechBoard(db);
+    const now = new Date();
+    const clock = shopClock(now);
+    const [jobs, updates, techs, pinged] = await Promise.all([loadJobs(db), loadLatestUpdates(db), loadTechs(db), loadStartPings(db, clock.date)]);
+    const progress = Object.fromEntries(updates.map((update) => [update.ro, { percent: update.percentComplete, done: update.kind === "Done" || update.kind === "Diag Done" }]));
+    const due = dueStartBlocks({ now, windowMinutes, jobs, techs, progress, pinged });
+    return Response.json({ ok: true, ...due });
+  }
+  if (String(body.action) === "mark-start-pinged") {
+    const ids = Array.isArray(body.ids) ? body.ids.map((id) => String(id)).filter(Boolean).slice(0, 100) : null;
+    if (!ids) return Response.json({ error: "mark-start-pinged needs ids" }, { status: 400 });
+    const db = await techBoardDb();
+    await initializeTechBoard(db);
+    const now = new Date();
+    const clock = shopClock(now);
+    if (clock.weekend) return Response.json({ ok: true, weekend: true, marked: [], missing: [] });
+    const { marked, missing } = marksForIds(await loadJobs(db), ids, clock.date);
+    await saveStartPings(db, marked, now.toISOString());
+    return Response.json({ ok: true, weekend: false, marked: marked.map((row) => ({ id: row.ro, startMinute: row.startMinute, laneDate: row.laneDate })), missing });
   }
   if (String(body.action) === "list-schedule-requests") {
     const db = await techBoardDb();

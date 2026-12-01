@@ -43,8 +43,8 @@ function bucket() {
   return { memory, async put(key, bytes, options) { memory.set(key, { bytes, type: options?.httpMetadata?.contentType }); } };
 }
 
-test("build is v1.6.34", () => {
-  assert.equal(APP_VERSION, "v1.6.34");
+test("build is v1.6.34 or newer", () => {
+  assert.match(APP_VERSION, /^v1\.6\.3[4-9]$/);
 });
 
 test("a 0-code report names the VIN, every module, and No codes, and still queues for Tekmetric", async () => {

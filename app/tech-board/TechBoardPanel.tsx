@@ -556,7 +556,7 @@ export default function TechBoardPanel({ initial, initialOpenRo, mode = "writer"
         onSubmit={(value) => act({ action: "schedule-request-add", ...value })} onDone={(value) => act({ action: "schedule-request-ack", ...value })} /></div>}
       <div className="panel tb-board">
         <div className="tb-grid" style={{ gridTemplateColumns: `56px repeat(${lanes.length}, minmax(150px, 1fr))` }}>
-          <div />
+          <div className="tb-col-head tb-corner" />
           {lanes.map((lane) => {
             const count = todays.filter((job) => job.tech === lane.id);
             const booked = count.reduce((sum, job) => sum + job.durationMinutes, 0);
@@ -564,9 +564,11 @@ export default function TechBoardPanel({ initial, initialOpenRo, mode = "writer"
             return <div key={lane.id} className="tb-col-head"><strong>{lane.name}</strong>
               {lane.id !== board.unassigned && !techView && <button type="button" className="tb-head-add" disabled={Boolean(initial)} aria-label={`Add job for ${lane.name}`} onClick={() => setAddSlot({ tech: lane.id, minute: firstOpen(lane.id) })}>+ Add job</button>}<span>{lane.id === board.unassigned ? `${count.length} parked` : off.some((item) => item.allDay) ? "Off today" : `${(booked / 60).toFixed(1)} of ${(workMinutes / 60).toFixed(0)} h`}</span></div>;
           })}
-          {([[-120, "6–7 AM", "Front office", "Don't forget"], [-60, "7–8 AM", "", ""]] as const).map(([minute, time, name, hint]) => <Fragment key={`row-${minute}`}>
-            <div className="tb-front-label"><b>{time}</b>{name && <span>{name}</span>}{hint && <span>{hint}</span>}</div>
-            {lanes.map((lane) => <div key={`fo-${minute}-${lane.id}`} className={`tb-front ${minute === -60 ? "tb-early" : ""}`} style={{ minHeight: 60 * PX }}
+          {([[-120, "6–7 AM", "Front office", "Don't forget"], [-60, "7–8 AM", "", ""]] as const).map(([minute, time, name, hint]) => {
+            const inRow = early.filter((job) => rowOf(job) === minute);
+            return <Fragment key={`row-${minute}`}>
+            <div className="tb-front-label"><b>{time}</b>{name && <span>{name}</span>}{minute === -120 && <span data-testid="front-office-count">{inRow.length} {inRow.length === 1 ? "job" : "jobs"}</span>}{hint && <span>{hint}</span>}</div>
+            {lanes.map((lane) => <div key={`fo-${minute}-${lane.id}`} className={`tb-front ${minute === -60 ? "tb-early" : "tb-front-office"}`} style={minute === -120 ? undefined : { minHeight: 60 * PX }} data-testid={minute === -120 ? "front-office-scroll" : undefined}
               onDragOver={(event) => { if (!techView) event.preventDefault(); }} onDrop={(event) => { if (techView) return; event.preventDefault(); const ro = event.dataTransfer.getData("text/ro");
                 if (ro) act({ action: "move", ro, tech: lane.id, laneDate: day, startMinute: minute }); }}>
               {early.filter((job) => job.tech === lane.id && rowOf(job) === minute).map((job) => { const info = roInfo(job); return (
@@ -578,7 +580,8 @@ export default function TechBoardPanel({ initial, initialOpenRo, mode = "writer"
                   {!job.custom && <RequestedJobRow job={job} />}
                 </div>); })}
             </div>)}
-          </Fragment>)}
+          </Fragment>;
+          })}
           <div className="tb-times" style={{ height: dayMinutes * PX }}>
             {hours.map((minute) => <span key={minute} style={{ top: minute * PX }}>{clock(dayStart, minute)}</span>)}
           </div>

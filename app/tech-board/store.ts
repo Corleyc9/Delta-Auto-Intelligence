@@ -124,6 +124,10 @@ export const TECH_BOARD_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS board_tek_appointments (id TEXT PRIMARY KEY, ro TEXT NOT NULL DEFAULT '', employee_id TEXT,
     employee_name TEXT, start_at TEXT NOT NULL, end_at TEXT NOT NULL, updated TEXT NOT NULL DEFAULT '')`,
   `CREATE TABLE IF NOT EXISTS board_ro_seen (ro TEXT PRIMARY KEY, first_seen TEXT NOT NULL)`,
+  // v1.6.35: a start-time ping is remembered per block start, so a move can ping again. The bot posts to Teams.
+  `CREATE TABLE IF NOT EXISTS board_start_pings (
+    ro TEXT NOT NULL, lane_date TEXT NOT NULL, start_minute INTEGER NOT NULL, pinged_at TEXT NOT NULL,
+    PRIMARY KEY (ro, lane_date, start_minute))`,
   // Phase 3 placeholder (not built): tech_time_off (id, initials, date, start_minute, minutes, status, requested_at, approved_by)
 ];
 
@@ -210,6 +214,20 @@ export async function firstSeenDates(db: D1, ros: string[], today: string) {
   }
   const rows = await db.prepare(`SELECT ro, first_seen FROM board_ro_seen`).all<Record<string, unknown>>();
   return Object.fromEntries(rows.results.map((row) => [String(row.ro), String(row.first_seen)]));
+}
+
+export async function loadStartPings(db: D1, date: string) {
+  const rows = await db.prepare(`SELECT ro, lane_date, start_minute FROM board_start_pings WHERE lane_date = ?`).bind(date)
+    .all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+  return rows.results.map((row) => ({ ro: String(row.ro), laneDate: String(row.lane_date), startMinute: Number(row.start_minute) || 0 }));
+}
+
+export async function saveStartPings(db: D1, rows: { ro: string; laneDate: string; startMinute: number }[], now: string) {
+  for (const row of rows) {
+    await db.prepare(`INSERT INTO board_start_pings (ro, lane_date, start_minute, pinged_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(ro, lane_date, start_minute) DO UPDATE SET pinged_at = excluded.pinged_at`)
+      .bind(row.ro, row.laneDate, row.startMinute, now).run();
+  }
 }
 
 export async function loadTechs(db: D1): Promise<TechCapacity[]> {
