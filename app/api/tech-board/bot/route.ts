@@ -2,6 +2,7 @@ import { botAuth, botToBoardAction } from "@/app/lib/bot-auth";
 import { runtimeEnv } from "@/app/lib/runtime";
 import { boardAction, boardPayload } from "@/app/tech-board/actions";
 import { chicagoDate, shopDays } from "@/app/tech-board/scheduler";
+import { parseJobDetail } from "@/app/tech-board/job-detail";
 import { recordSuggestionEvent } from "@/app/tech-board/events";
 import { suggestionUpdate } from "@/app/tech-board/suggestions";
 import { sendInstant } from "@/app/tech-board/teams-notify";
@@ -58,10 +59,14 @@ export async function GET(request: Request) {
   const board = await boardPayload(db, new URL(request.url).searchParams.get("date"));
   return Response.json({
     date: board.date, days: board.days, version: board.version, startDate: board.startDate, techs: board.techs.filter((tech) => tech.active).map((tech) => ({ initials: tech.initials, name: tech.name })),
-    jobs: board.jobs.filter((job) => job.laneDate === board.date).map((job) => ({ ro: job.ro, roNumber: job.roNumber, jobName: job.jobName,
-      customer: job.customer, vehicle: job.vehicle, tech: job.tech, startMinute: job.startMinute, durationMinutes: job.durationMinutes,
-      status: job.status, carriedOver: job.carriedOver, custom: job.custom, title: job.title, linkedRo: job.custom ? job.linkedRo : undefined,
-      percentComplete: board.updates.find((update) => update.ro === job.ro)?.percentComplete ?? null })),
+    jobs: board.jobs.filter((job) => job.laneDate === board.date).map((job) => {
+      const detail = parseJobDetail(job.jobDetail);
+      return { ro: job.ro, roNumber: job.roNumber, jobName: job.jobName,
+        customer: job.customer, vehicle: job.vehicle, tech: job.tech, startMinute: job.startMinute, durationMinutes: job.durationMinutes,
+        status: job.status, carriedOver: job.carriedOver, custom: job.custom, title: job.title, linkedRo: job.custom ? job.linkedRo : undefined,
+        percentComplete: board.updates.find((update) => update.ro === job.ro)?.percentComplete ?? null,
+        jobDetail: job.jobDetail ?? null, concern: detail?.concern || "", partsStatus: detail?.partsStatus || "", laborLines: detail?.laborLines ?? [] };
+    }),
     timeOff: board.timeOff.filter((off) => off.date === board.date),
     scheduleRequests: (await loadScheduleRequests(db, "open")).map(({ id, text, submitter, source, status, createdAt }) => ({ id, text, submitter, source, status, createdAt })),
   });
