@@ -570,8 +570,13 @@ export function schedule(
   }
 
   // Writer-removed ROs stay off the board (kept as hidden rows so a re-sync does not bring them back).
-  // A job whose RO has a Tekmetric appointment today or later is shown again (v1.6.8: the board mirrors Tekmetric).
-  const hiddenRos = new Set(existing.filter((row) => row.hidden && !row.custom && !tekByRo.has(row.roNumber || parentRoOf(row.ro))).map((row) => row.ro));
+  // A job whose RO has a Tekmetric appointment today or later is shown again (v1.6.8). v1.6.32: the appointment
+  // is stored on the RO, so a hidden job key (38792-J1) comes back too — not only a row keyed by the plain RO.
+  const coveredByAppointment = (row: ExistingRow) => {
+    const keys = [String(row.roNumber || ""), parentRoOf(row.ro), parentRoOf(String(row.roNumber || ""))];
+    return keys.some((key) => Boolean(key) && (tekByRo.has(key) || tekByRo.has(parentRoOf(key))));
+  };
+  const hiddenRos = new Set(existing.filter((row) => row.hidden && !row.custom && !coveredByAppointment(row)).map((row) => row.ro));
   for (const { order, kind } of candidates) {
     if (!hiddenRos.has(order.roNumber)) continue;
     const old = prior.get(order.roNumber)!;
@@ -609,8 +614,15 @@ export function schedule(
     return Boolean(old && !old.hidden && old.placedBy === "writer" && old.startMinute >= 0 && old.laneDate >= days[0]); };
   const carried = (item: { order: BoardRepairOrder }) => frontCarry.has(parentOf(item.order)) && !isDone(item.order.roNumber)
     && !writerOut(item.order.roNumber) && !movedOutLater(item.order.roNumber);
-  const frontRow = candidates.filter((item) => !hiddenRos.has(item.order.roNumber) && !tekByRo.has(parentOf(item.order))
-    && (writerIn(item.order.roNumber) || carried(item) || (finishedDiag(item) && !writerOut(item.order.roNumber))));
+  // v1.6.32: an appointment places only the jobs it matches. It must not drop a finished diag (or any other
+  // job it does not place) just because a sibling on the RO is moving. That was 38792: the rotate left for Mario
+  // and Stacy's diagnostic disappeared instead of staying on the board.
+  const frontRow = candidates.filter((item) => {
+    if (hiddenRos.has(item.order.roNumber)) return false;
+    if (finishedDiag(item)) return !writerOut(item.order.roNumber);
+    if (tekByRo.has(parentOf(item.order))) return false;
+    return writerIn(item.order.roNumber) || carried(item);
+  });
   const diagDoneKeys = new Set(frontRow.map((item) => item.order.roNumber));
   for (const { order } of frontRow) {
     const old = prior.get(order.roNumber);
@@ -723,6 +735,7 @@ export function schedule(
     return !tekAgrees(order, assigned, old.tech);
   };
   // v1.6.28: auto-place only onto the tech Tekmetric assigned. Unassigned jobs stay in the pool for a writer.
+  // v1.6.32: an assigned job never stays in that pool. If today can't hold it, it starts on that tech's next shop day.
   const autoPlaceJob = (order: BoardRepairOrder, base: Base, _old: ExistingRow | undefined) => {
     const assigned = base.assignedTech;
     const park = (why: string) => {
@@ -731,11 +744,15 @@ export function schedule(
     };
     if (!assigned) { park("Tekmetric has not assigned a tech"); return; }
     const seq = roNext(base.roNumber, base.jobOrder);
-    if (!(seq && seq.day > today)) {
-      const after = seq && seq.day === today ? seq.end : 0;
-      if (tryPlace(base, assigned, today, Math.max(slot(assigned, today).cursor, after), { autoPlaced: true, needsPlacing: null }, after <= slot(assigned, today).cursor)) return;
+    const extra = { autoPlaced: true, needsPlacing: null } as Partial<BoardJob>;
+    for (const day of days) {
+      if (seq && day < seq.day) continue;
+      const after = seq && seq.day === day ? seq.end : 0;
+      const from = Math.max(day === today ? slot(assigned, day).cursor : 0, after);
+      if (tryPlace(base, assigned, day, from, extra, day === today && after <= slot(assigned, day).cursor)) return;
     }
-    park(`${assigned}'s day is full`);
+    const day = days.find((value) => !seq || value >= seq.day) || today;
+    commit(base, assigned, day, base.status === "diag" ? DIAG_START : DIAG_END, base.durationMinutes, extra, false);
   };
   /** Writer drag = a preference (tech, day, order), never a lock: try there first, then reflow like any job. */
   const place = (order: BoardRepairOrder, kind: JobKind) => {
