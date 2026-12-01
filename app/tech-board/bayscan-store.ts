@@ -365,8 +365,15 @@ export async function getPhotoByRequestSeq(db: D1, requestId: number, seq: numbe
   return row ? row2photo(row) : null;
 }
 export async function insertPhotoRow(db: D1, row: { scanId: number; requestId: number; seq: number; capturedAt: string; now: string }) {
-  await db.prepare(`INSERT INTO bayscan_photos (scan_id, request_id, seq, file_key, filename, content_type, bytes, captured_at, created_at)
-    VALUES (?, ?, ?, '', '', 'image/jpeg', 0, ?, ?)`).bind(row.scanId, row.requestId, row.seq, row.capturedAt, row.now).run();
+  try {
+    await db.prepare(`INSERT INTO bayscan_photos (scan_id, request_id, seq, file_key, filename, content_type, bytes, captured_at, created_at)
+      VALUES (?, ?, ?, '', '', 'image/jpeg', 0, ?, ?)`).bind(row.scanId, row.requestId, row.seq, row.capturedAt, row.now).run();
+  } catch (error) {
+    const existing = await getPhotoByRequestSeq(db, row.requestId, row.seq);
+    if (existing) return existing;
+    console.error("bayscan photo insert failed", error);
+    throw error;
+  }
   return getPhotoByRequestSeq(db, row.requestId, row.seq);
 }
 export async function setPhotoStored(db: D1, id: number, fileKey: string, filename: string, bytes: number) {

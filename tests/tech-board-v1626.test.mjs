@@ -93,7 +93,7 @@ test("a no-RO scanRequestId matches one open RO by VIN and records it on the req
   assert.equal(view.status, "done");
   assert.equal(view.matchedRo, "38307");
   assert.equal(view.ro, "");
-  assert.equal(boardScanStatusText(view), "Done — saved to RO 38307");
+  assert.equal(boardScanStatusText(view), "Matched to RO 38307, queued for Tekmetric");
   const closed = await receiveRequestedScan(database, parseScan(scanBody(VIN), "mac1"), request.request.id, { ros, writerVins: new Map(), now: plus(now, 2000), bucket: bucket() });
   assert.equal(closed.status, 409);
 });
@@ -148,7 +148,7 @@ test("a no-RO scan uses last-6 when that is the only hit, and two full VIN hits 
   assert.equal(driftedBody.matched, true);
   assert.equal(driftedBody.ro, "38307");
   assert.equal(driftedBody.matchedBy, "last6");
-  assert.equal(boardScanStatusText(boardScanRequest(await loadScanRequestViews(database, plus(now, 1500)))), "Done — saved to RO 38307");
+  assert.equal(boardScanStatusText(boardScanRequest(await loadScanRequestViews(database, plus(now, 1500)))), "Matched to RO 38307, queued for Tekmetric");
 
   const both = await createScanRequest(database, { ro: "" }, plus(now, 2000));
   const twins = ros.map((item) => item.ro === "38308" ? { ...item, vin: VIN } : item);

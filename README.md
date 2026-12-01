@@ -247,7 +247,8 @@ The status line next to the button says:
 
 - `Requested…` while the request is pending
 - `Scanning…` while it is claimed or scanning
-- `Done — saved to RO 38307` when the VIN matched one open RO
+- `Matched to RO 38307, queued for Tekmetric` when the VIN matched one open RO and the reader has not attached the file yet
+- `Matched to RO 38307, attached to Tekmetric` after the reader acks the report job
 - `Done — no matching RO, sent to Unmatched` when nothing matched (or more than one open RO has that VIN)
 - `Failed: …` with the reason (`dongle not found`, `car has no power`, `no computer found`, `the scan did not upload`)
 
