@@ -26,8 +26,8 @@ const row = (ro, tech, extra = {}) => ({
 });
 const jobsOf = (board) => board.filter((job) => job.roNumber === "38792" && !job.hidden && !job.custom);
 
-test("build is v1.6.32", () => {
-  assert.equal(APP_VERSION, "v1.6.32");
+test("build is v1.6.32 or newer", () => {
+  assert.match(APP_VERSION, /^v1\.6\.3[2-9]$/);
 });
 
 test("38792: Stacy's diagnostic stays on the board when the rotate moves to Mario", () => {

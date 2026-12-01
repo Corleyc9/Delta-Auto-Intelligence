@@ -295,6 +295,8 @@ export function normalizeLabel(label: string) {
 export const isNeedsDiag = (label: string) => normalizeLabel(label).includes("needs diag");
 export const isPreSet = (label: string) => /pre-?\s?set/.test(normalizeLabel(label));
 export const isPartArrived = (label: string) => /parts? arrived/.test(normalizeLabel(label));
+/** Verified estimate that Tekmetric has already assigned. It is ready work, even on an estimates card. */
+export const isVerifiedEstimate = (label: string) => /verified\s*\/\s*send estimate/.test(normalizeLabel(label));
 /**
  * v1.6.31: explicit shop labels only. "Waiting 4 approval" and "Waiting for approval" are approved
  * work sitting on a tech's board — they are not Waiting on Parts. A bare "waiting" substring is not enough.
@@ -302,7 +304,7 @@ export const isPartArrived = (label: string) => /parts? arrived/.test(normalizeL
 export const isBlocked = (label: string) => {
   const value = normalizeLabel(label);
   if (!value || /^waiting\s*(4|for)\s*approval$/.test(value)) return false;
-  if (value.includes("waiting on parts") || value.includes("parts ordered") || value.includes("need parts")) return true;
+  if (value.includes("waiting on parts") || value.includes("parts ordered") || value.includes("need parts") || value.includes("need to order")) return true;
   if (value.includes("waiting/cust") || value.includes("waiting on cust") || value.includes("waiting for cust")) return true;
   if (value === "hold" || value.includes("on hold") || value.includes("sublet")) return true;
   if (value === "verify" || value.includes("verify")) return true;
@@ -337,6 +339,8 @@ export function classify(order: BoardRepairOrder): JobKind | null {
   // A repair job on a Needs Diag RO is regular work (after the diag), not an 8–10 diag block.
   if (isNeedsDiag(order.label)) return order.diagJob === false ? (laborHoursOf(order) > 0 ? "ready" : null) : "diag";
   if (isPartArrived(order.label)) return "part-arrived";
+  // v1.6.33: "Verified/Send Estimate" with hours is assigned work, not an unsold estimate to hide.
+  if (isVerifiedEstimate(order.label) && laborHoursOf(order) > 0 && !isBlocked(order.label)) return "ready";
   if (order.section === "work-in-progress" && laborHoursOf(order) > 0 && !isBlocked(order.label)) return "ready";
   return null;
 }
@@ -612,8 +616,17 @@ export function schedule(
   for (const row of existing) if (!row.hidden && !row.custom) noteCarry(row.roNumber || parentRoOf(row.ro), row.laneDate, row.startMinute, row.tech);
   const movedOutLater = (ro: string) => { const old = prior.get(ro);
     return Boolean(old && !old.hidden && old.placedBy === "writer" && old.startMinute >= 0 && old.laneDate >= days[0]); };
-  const carried = (item: { order: BoardRepairOrder }) => frontCarry.has(parentOf(item.order)) && !isDone(item.order.roNumber)
-    && !writerOut(item.order.roNumber) && !movedOutLater(item.order.roNumber);
+  const hasOtherUnit = (order: BoardRepairOrder) => candidates.some((other) => parentOf(other.order) === parentOf(order) && other.order.roNumber !== order.roNumber);
+  const parkedFront = existing.filter((row) => !row.hidden && !row.custom && row.startMinute < 0);
+  // A finished diag parked above 8 AM rolls forward by itself. It must not pull the RO's open job
+  // into that row (38653 ABS module, 38762 fuel service). A one-job ticket still rolls forward.
+  const carried = (item: { order: BoardRepairOrder }) => {
+    if (!frontCarry.has(parentOf(item.order)) || isDone(item.order.roNumber) || writerOut(item.order.roNumber) || movedOutLater(item.order.roNumber)) return false;
+    const parent = parentOf(item.order);
+    const parked = parkedFront.filter((row) => parentRoOf(row.ro) === parent || (row.roNumber || "") === parent).map((row) => row.ro);
+    if (parked.length && !parked.includes(item.order.roNumber)) return false;
+    return !(hasOtherUnit(item.order) && !item.order.diagCompleted);
+  };
   // v1.6.32: an appointment places only the jobs it matches. It must not drop a finished diag (or any other
   // job it does not place) just because a sibling on the RO is moving. That was 38792: the rotate left for Mario
   // and Stacy's diagnostic disappeared instead of staying on the board.
