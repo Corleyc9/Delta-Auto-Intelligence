@@ -62,6 +62,6 @@ export function botToBoardAction(body: Record<string, unknown>): Record<string, 
       return { action: "add-ro", ro: number, tech: body.tech ?? "UN", laneDate: body.date ?? body.laneDate, startMinute: body.startMinute ?? 120,
         durationMinutes: body.durationMinutes, title: body.title, note: body.note };
     }
-    default: return { error: "Unknown bot action. Use move, resize, add-block, add-time-off, set-percent, set-start-date, dedupe-front-office, remove-mirror-blocks, add-ro, set-checkin, list-schedule-requests, add-schedule-request, ack-schedule-request, list-identifix-requests, claim-identifix-request, post-identifix-result or fail-identifix-request." };
+    default: return { error: "Unknown bot action. Use move, resize, add-block, add-time-off, set-percent, set-start-date, dedupe-front-office, remove-mirror-blocks, add-ro, set-checkin, list-schedule-requests, add-schedule-request, ack-schedule-request, list-suggestions, set-suggestion, list-identifix-requests, claim-identifix-request, post-identifix-result or fail-identifix-request." };
   }
 }

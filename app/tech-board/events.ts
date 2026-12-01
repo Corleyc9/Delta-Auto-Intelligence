@@ -2,6 +2,7 @@
 // TEAMS_SCHEDULE_WEBHOOK_URL (see deliverEvent); GET /api/tech-board/bot/events stays as the backup poll for any
 // event that failed to send. Self-contained (testable).
 // Events never include PINs. Board D1 tables only — never Tekmetric.
+import { shopClock } from "./shop-time.ts";
 
 type Db = {
   prepare(sql: string): { bind(...values: unknown[]): { run(): Promise<unknown>; first<T = Record<string, unknown>>(): Promise<T | null>; all<T = Record<string, unknown>>(): Promise<{ results: T[] }> };
@@ -29,7 +30,8 @@ export const STALE_MS = 10 * 60_000;
 export const isStale = (createdAt: string, nowIso: string) => Date.parse(nowIso) - Date.parse(createdAt) > STALE_MS;
 /** A real, known tech name — not empty and not an unresolved Tekmetric employee id like "#12345". */
 export const knownTech = (name: string | null | undefined) => Boolean(name && name.trim() && !/^#\d*$/.test(name.trim()));
-export const STATUS_KINDS = ["Need parts", "Wrong part", "Need help", "Waiting approval", "Found more work", "Diag Done"];
+export const STATUS_KINDS = ["Need parts", "Wrong part", "Need help", "Waiting approval", "Found more work", "Found an issue, attempting to fix", "Diag Done"];
+const SILENT_KINDS = new Set(["auto-placed", "needs-placing"]);
 
 export type EventJob = { ro: string; roNumber?: string; customer?: string; jobName?: string; label?: string; title?: string; custom?: boolean; tech?: string };
 
@@ -83,10 +85,15 @@ export function teamsCard(type: string, message: string) {
 /** POST one unposted event to the webhook; mark it posted only on a 2xx. Failures stay unposted for the backup poll. */
 export async function deliverEvent(db: Db, id: number, url: string, fetchFn: typeof fetch, now = () => new Date().toISOString()) {
   if (!url) return false;
-  const row = await db.prepare(`SELECT id, type, message, posted_at, created_at FROM board_events WHERE id = ?`).bind(id).first<Record<string, unknown>>();
+  const row = await db.prepare(`SELECT id, type, kind, message, posted_at, created_at FROM board_events WHERE id = ?`).bind(id).first<Record<string, unknown>>();
   if (!row || row.posted_at) return false;
-  if (isStale(String(row.created_at), now())) { // too old to be news: mark posted silently
-    await db.prepare(`UPDATE board_events SET posted_at = ? WHERE id = ? AND posted_at IS NULL`).bind(now(), id).run();
+  const stamp = now();
+  if (shopClock(new Date(stamp)).weekend || SILENT_KINDS.has(String(row.kind || ""))) {
+    await db.prepare(`UPDATE board_events SET posted_at = ? WHERE id = ? AND posted_at IS NULL`).bind(stamp, id).run();
+    return false;
+  }
+  if (isStale(String(row.created_at), stamp)) { // too old to be news: mark posted silently
+    await db.prepare(`UPDATE board_events SET posted_at = ? WHERE id = ? AND posted_at IS NULL`).bind(stamp, id).run();
     return false;
   }
   const result = await postCard(url, teamsCard(String(row.type), String(row.message)), fetchFn);
@@ -186,9 +193,10 @@ export async function recordTekmetricChanges(db: Db, orders: { roNumber: string;
       const jobKey = multi ? `${ro}-J${change.jobId}` : ro;
       const type = eventType(change.kind, null);
       const message = eventMessage({ ro: jobKey, roNumber: ro, customer: order.customer, jobName: change.name, label: order.label }, change.technician, change.what);
+      const key = change.kind === "tekmetric-tech" ? `${jobKey}|tech|${change.what.toLowerCase()}` : dedupeKey(jobKey, type, change.what, now);
       statements.push(db.prepare(`INSERT OR IGNORE INTO board_events (type, ro, job_key, kind, percent, message, dedupe_key, source, created_at, updated_at)
-        VALUES (?, ?, ?, ?, NULL, ?, ?, 'reader', ?, ?)`).bind(type, ro, jobKey, change.kind, message, dedupeKey(jobKey, type, change.what, now), now, now));
-      keys.push(dedupeKey(jobKey, type, change.what, now));
+        VALUES (?, ?, ?, ?, NULL, ?, ?, 'reader', ?, ?)`).bind(type, ro, jobKey, change.kind, message, key, now, now));
+      keys.push(key);
     }
     for (const job of order.jobs ?? []) statements.push(db.prepare(`INSERT INTO board_job_status (ro, job_id, name, technician, completed, updated_at)
       VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (ro, job_id) DO UPDATE SET name = excluded.name,
@@ -203,6 +211,11 @@ export async function recordTekmetricChanges(db: Db, orders: { roNumber: string;
 
 /** Unposted events after `since` (event id cursor). %-only events still inside their 1-minute batch window wait. */
 export async function listEvents(db: Db, since: number, now: string, limit = 100) {
+  if (shopClock(new Date(now)).weekend) {
+    await db.prepare(`UPDATE board_events SET posted_at = ? WHERE posted_at IS NULL`).bind(now).run();
+    return { events: [], cursor: Math.max(0, since || 0) };
+  }
+  await db.prepare(`UPDATE board_events SET posted_at = ? WHERE posted_at IS NULL AND kind IN ('auto-placed', 'needs-placing')`).bind(now).run();
   await db.prepare(`UPDATE board_events SET posted_at = ? WHERE posted_at IS NULL AND created_at < ?`)
     .bind(now, new Date(Date.parse(now) - STALE_MS).toISOString()).run();
   const rows = await db.prepare(`SELECT id, type, ro, job_key, message, created_at, updated_at, kind FROM board_events

@@ -2,7 +2,10 @@ import { botAuth, botToBoardAction } from "@/app/lib/bot-auth";
 import { runtimeEnv } from "@/app/lib/runtime";
 import { boardAction, boardPayload } from "@/app/tech-board/actions";
 import { chicagoDate, shopDays } from "@/app/tech-board/scheduler";
-import { claimIdentifixRequest, finishIdentifixRequest, getIdentifixRequest, initializeTechBoard, loadIdentifixRequests, loadJobs, loadScheduleRequests, recomputeTechBoard, techBoardDb } from "@/app/tech-board/store";
+import { recordSuggestionEvent } from "@/app/tech-board/events";
+import { suggestionUpdate } from "@/app/tech-board/suggestions";
+import { sendInstant } from "@/app/tech-board/teams-notify";
+import { claimIdentifixRequest, finishIdentifixRequest, getIdentifixRequest, initializeTechBoard, loadIdentifixRequests, loadJobs, loadScheduleRequests, loadSuggestions, recomputeTechBoard, techBoardDb } from "@/app/tech-board/store";
 import { parseIdentifixResult } from "@/app/tech-board/identifix";
 
 const IDENTIFIX_BOT_ACTIONS = ["list-identifix-requests", "claim-identifix-request", "post-identifix-result", "fail-identifix-request"];
@@ -70,6 +73,24 @@ export async function POST(request: Request) {
   if (denied) return denied;
   const body = await request.json().catch(() => ({})) as Record<string, unknown>;
   if (IDENTIFIX_BOT_ACTIONS.includes(String(body.action))) return identifixBotAction(body, `Teams bot${body.by ? ` (${String(body.by).slice(0, 60)})` : ""}`);
+  if (String(body.action) === "list-suggestions") {
+    const db = await techBoardDb();
+    await initializeTechBoard(db);
+    const suggestions = await loadSuggestions(db);
+    return Response.json({ ok: true, suggestions: suggestions.map((item) => ({ id: item.id, who: item.submitter, when: item.createdAt, text: item.text, status: item.status, reply: item.reply })) });
+  }
+  if (String(body.action) === "set-suggestion") {
+    const value = suggestionUpdate(body);
+    if ("error" in value) return Response.json({ error: value.error }, { status: 400 });
+    const db = await techBoardDb();
+    await initializeTechBoard(db);
+    const now = new Date().toISOString();
+    const current = (await loadSuggestions(db)).find((item) => item.id === value.id);
+    if (!current) return Response.json({ error: "Suggestion not found" }, { status: 404 });
+    await db.prepare(`UPDATE board_suggestions SET status = ?, reply = ?, updated_at = ? WHERE id = ?`).bind(value.status, value.reply, now, value.id).run();
+    await sendInstant(db, await recordSuggestionEvent(db as never, { change: "update", id: value.id, submitter: current.submitter, source: current.source, text: current.text, status: value.status, reply: value.reply, now }).catch(() => null));
+    return Response.json({ ok: true, suggestion: { id: value.id, who: current.submitter, when: current.createdAt, text: current.text, status: value.status, reply: value.reply } });
+  }
   if (String(body.action) === "list-schedule-requests") {
     const db = await techBoardDb();
     await initializeTechBoard(db);

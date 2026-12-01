@@ -36,6 +36,8 @@ Times are minutes after 8:00 AM:
 | List schedule requests | `POST /api/tech-board/bot` `{"action":"list-schedule-requests"}` (add `"includeDone":true` for ones marked done in the last 3 days). `GET /api/tech-board/bot` also returns open `scheduleRequests` for the day. |
 | Create a schedule request | `{"action":"add-schedule-request","text":"Put Bradley 38468 on Andrew this afternoon","by":"Devin"}` |
 | Ack a schedule request | `{"action":"ack-schedule-request","id":12,"by":"Kody"}` (`done-schedule-request` is the same). Does not move or add a block. |
+| List suggestions | `{"action":"list-suggestions"}` → `{ suggestions: [{ id, who, when, text, status, reply }] }` |
+| Answer a suggestion | `{"action":"set-suggestion","id":4,"status":"Planned","reply":"On the next build"}`. Status is New, Planned, Done, or Declined. The reply shows on that person's `/tech` page. |
 
 **Fields:**
 - `ro` is the board key from "List a day". For an RO with several jobs, each job has its own key, e.g. `18402-J2`.

@@ -1,7 +1,7 @@
 // D1 persistence for the Tech Board. Tables are also created lazily (house style),
 // matching drizzle/0001_tech_board.sql.
 import { jobsFromPayload, normalizeJobs } from "./ro-jobs";
-import { ensureEvents, recordBoardNotice, recordTekmetricChanges } from "./events";
+import { ensureEvents, recordTekmetricChanges } from "./events";
 import { sendInstant } from "./teams-notify";
 import { IDENTIFIX_REQUESTS_SQL } from "./identifix-store.ts";
 import { BAYSCAN_ALTER, BAYSCAN_SQL, ensureBayScanJobShape } from "./bayscan-store.ts";
@@ -137,6 +137,7 @@ const BOARD_JOB_ADDED_COLUMNS = [
   "title TEXT NOT NULL DEFAULT ''", "note TEXT NOT NULL DEFAULT ''", "custom INTEGER NOT NULL DEFAULT 0",
   "hidden INTEGER NOT NULL DEFAULT 0", "duration_override_minutes INTEGER", "linked_ro TEXT", "carried_over INTEGER NOT NULL DEFAULT 0", "ro_number TEXT NOT NULL DEFAULT ''", "job_name TEXT NOT NULL DEFAULT ''", "job_order INTEGER NOT NULL DEFAULT 0", "logged_seconds INTEGER", "appt_key TEXT", "appt_info TEXT",
   "auto_placed INTEGER NOT NULL DEFAULT 0", "needs_placing TEXT", // v1.6.16
+  "job_detail TEXT", // v1.6.28 concern, parts, labor lines
 ];
 
 export async function initializeTechBoard(db: D1) {
@@ -238,6 +239,7 @@ export function rowToJob(row: Record<string, unknown>): BoardJob {
     roNumber: String(row.ro_number || "") || parentRoOf(String(row.ro)), jobName: String(row.job_name || ""), jobOrder: Number(row.job_order) || 0, loggedSeconds: row.logged_seconds === null || row.logged_seconds === undefined ? null : Number(row.logged_seconds),
     apptKey: row.appt_key ? String(row.appt_key) : null, apptInfo: row.appt_info ? String(row.appt_info) : null,
     autoPlaced: Number(row.auto_placed) === 1, needsPlacing: row.needs_placing ? String(row.needs_placing) : null,
+    jobDetail: row.job_detail ? String(row.job_detail) : null,
   };
 }
 
@@ -346,12 +348,12 @@ export async function recomputeTechBoard(db: D1, orders?: BoardRepairOrder[], no
   for (const job of jobs) {
     statements.push(db.prepare(`INSERT INTO board_jobs (ro, vehicle, customer, label, detail_url, tech, assigned_tech,
       labor_guide_hours, tech_estimate_hours, lane_date, position, start_minute, duration_minutes, pinned, placed_by,
-      status, in_diag_block, started_at, updated_at, title, note, custom, hidden, duration_override_minutes, linked_ro, carried_over, ro_number, job_name, job_order, logged_seconds, appt_key, appt_info, auto_placed, needs_placing)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      status, in_diag_block, started_at, updated_at, title, note, custom, hidden, duration_override_minutes, linked_ro, carried_over, ro_number, job_name, job_order, logged_seconds, appt_key, appt_info, auto_placed, needs_placing, job_detail)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(job.ro, job.vehicle, job.customer, job.label, job.detailUrl, job.tech, job.assignedTech, job.laborGuideHours,
         job.techEstimateHours, job.laneDate, job.position, job.startMinute, job.durationMinutes, job.pinned ? 1 : 0,
         job.placedBy, job.status, job.inDiagBlock ? 1 : 0, job.startedAt, job.updatedAt, job.title, job.note,
-        job.custom ? 1 : 0, job.hidden ? 1 : 0, job.durationOverrideMinutes, job.custom ? job.linkedRo : null, job.carriedOver ? 1 : 0, job.roNumber, job.jobName, job.jobOrder, job.loggedSeconds ?? null, job.apptKey ?? null, job.apptInfo ?? null, job.autoPlaced ? 1 : 0, job.needsPlacing ?? null));
+        job.custom ? 1 : 0, job.hidden ? 1 : 0, job.durationOverrideMinutes, job.custom ? job.linkedRo : null, job.carriedOver ? 1 : 0, job.roNumber, job.jobName, job.jobOrder, job.loggedSeconds ?? null, job.apptKey ?? null, job.apptInfo ?? null, job.autoPlaced ? 1 : 0, job.needsPlacing ?? null, job.jobDetail ?? null));
   }
   await db.batch(statements);
   await logAutoPlacements(db, priorJobs, jobs, techs, now.toISOString()).catch(() => undefined);
@@ -380,7 +382,7 @@ async function logAutoPlacements(db: D1, prior: BoardJob[], jobs: BoardJob[], te
   for (const notice of autoPlaceNotices(prior, jobs, techs)) {
     await db.prepare(`INSERT INTO board_change_log (source, actor, action, ro, body_json, created_at) VALUES ('auto-place', 'Tech Board', ?, ?, ?, ?)`)
       .bind(notice.kind, notice.ro.slice(0, 40), JSON.stringify(notice).slice(0, 4000), now).run().catch(() => undefined);
-    await sendInstant(db, await recordBoardNotice(db as never, { jobKey: notice.ro, ro: notice.roNumber, kind: notice.kind, message: notice.message, now }).catch(() => null)).catch(() => undefined);
+    // v1.6.28: Auto-placed and Needs placing are not Teams cards.
   }
 }
 
@@ -418,7 +420,7 @@ export async function loadPoolRequests(db: D1, includeDecided = false) {
 
 // ---- Tech PINs (hashed; never stored or returned in plain text) ----
 export async function pinStatus(db: D1) {
-  const rows = await db.prepare(`SELECT initials, updated_at FROM tech_pins`).all<Record<string, unknown>>();
+  const rows = await db.prepare(`SELECT initials, updated_at FROM tech_pins WHERE pin_hash <> 'env'`).all<Record<string, unknown>>();
   return rows.results.map((row) => ({ initials: String(row.initials), updatedAt: String(row.updated_at) }));
 }
 export async function pinRow(db: D1, initials: string) {

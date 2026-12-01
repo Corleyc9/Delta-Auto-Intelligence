@@ -4,7 +4,7 @@ import { runtimeEnv } from "@/app/lib/runtime";
 import { APP_VERSION } from "@/app/lib/version";
 import {
   SHARED_TECH_USERNAME, clearTechCookie, createTechCookie, hashPin, isSharedTechUsername, readTechSession,
-  schedulePinFrom, sessionSecretFrom, sharedTechVersion, techWriteAllowed, timingSafeEqual, validPin,
+  schedulePinFrom, sessionSecretFrom, sharedPinMatches, sharedTechVersion, storedShopPin, techWriteAllowed, timingSafeEqual, validPin,
 } from "@/app/lib/tech-session";
 import { UNASSIGNED, chicagoDate, hiddenFromTech, shopDays } from "@/app/tech-board/scheduler";
 import { newSuggestion } from "@/app/tech-board/suggestions";
@@ -36,8 +36,10 @@ async function session(db: Awaited<ReturnType<typeof techBoardDb>>): Promise<Tec
   if (!current) return null;
   if (current.role === "shared") {
     const pin = await shopPin();
-    if (!pin || (await sharedTechVersion(pin)) !== current.version) return null;
-    return { initials: SHARED_TECH_USERNAME, role: "shared" };
+    if (pin && (await sharedTechVersion(pin)) === current.version) return { initials: SHARED_TECH_USERNAME, role: "shared" };
+    const row = await pinRow(db, SHARED_TECH_USERNAME);
+    if (storedShopPin(row) && String(row?.updated_at) === current.version) return { initials: SHARED_TECH_USERNAME, role: "shared" };
+    return null;
   }
   const row = await pinRow(db, current.initials);
   // A changed or cleared PIN invalidates older sessions.
@@ -80,7 +82,7 @@ export async function GET() {
   if (!who) {
     const techs = await loadTechs(db);
     return Response.json({
-      signedIn: false, version: APP_VERSION, sharedUsername: SHARED_TECH_USERNAME, scheduleLogin: Boolean(await shopPin()),
+      signedIn: false, version: APP_VERSION, sharedUsername: SHARED_TECH_USERNAME, scheduleLogin: Boolean(await shopPin()) || storedShopPin(await pinRow(db, SHARED_TECH_USERNAME)),
       techs: techs.filter((tech) => tech.active).map((tech) => ({ initials: tech.initials, name: tech.name })),
     });
   }
@@ -95,26 +97,32 @@ export async function POST(request: Request) {
   if (body.action === "login") {
     const initials = String(body.username || body.initials || "").trim();
     if (isSharedTechUsername(initials)) {
-      const pin = await shopPin();
-      if (!pin) return Response.json({ error: "Shop schedule sign-in is not set up yet." }, { status: 503 });
+      const envPin = await shopPin();
       const row = await pinRow(db, SHARED_TECH_USERNAME);
+      if (!envPin && !storedShopPin(row)) return Response.json({ error: "Shop schedule sign-in is not set up yet." }, { status: 503 });
       if (row?.locked_until && Date.parse(String(row.locked_until)) > now.getTime()) {
         return Response.json({ error: "Too many tries. Wait 15 minutes or ask a writer." }, { status: 429 });
       }
-      const ok = validPin(body.pin) && timingSafeEqual(String(body.pin), pin);
-      if (!ok) {
+      const matched = await sharedPinMatches(String(body.pin || ""), row, envPin);
+      if (!matched) {
         const fails = Number(row?.failed_attempts || 0) + 1;
         const locked = fails >= MAX_FAILS ? new Date(now.getTime() + LOCK_MINUTES * 60000).toISOString() : null;
-        await db.prepare(`INSERT INTO tech_pins (initials, salt, pin_hash, iterations, failed_attempts, locked_until, updated_at)
-          VALUES (?, 'env', 'env', 0, ?, ?, ?) ON CONFLICT(initials) DO UPDATE SET failed_attempts = excluded.failed_attempts,
-          locked_until = excluded.locked_until`).bind(SHARED_TECH_USERNAME, fails >= MAX_FAILS ? 0 : fails, locked, now.toISOString()).run();
+        if (storedShopPin(row)) {
+          await db.prepare(`UPDATE tech_pins SET failed_attempts = ?, locked_until = ? WHERE initials = ?`)
+            .bind(fails >= MAX_FAILS ? 0 : fails, locked, SHARED_TECH_USERNAME).run();
+        } else {
+          await db.prepare(`INSERT INTO tech_pins (initials, salt, pin_hash, iterations, failed_attempts, locked_until, updated_at)
+            VALUES (?, 'env', 'env', 0, ?, ?, ?) ON CONFLICT(initials) DO UPDATE SET failed_attempts = excluded.failed_attempts,
+            locked_until = excluded.locked_until`).bind(SHARED_TECH_USERNAME, fails >= MAX_FAILS ? 0 : fails, locked, now.toISOString()).run();
+        }
         return Response.json({ error: "Wrong PIN" }, { status: 401 });
       }
       await db.prepare(`UPDATE tech_pins SET failed_attempts = 0, locked_until = NULL WHERE initials = ?`).bind(SHARED_TECH_USERNAME).run();
       const secret = sessionSecretFrom(await runtimeEnv().catch(() => ({})));
       if (!secret) return Response.json({ error: "Sign-in is not configured" }, { status: 500 });
+      const version = matched === "env" ? await sharedTechVersion(envPin) : String(row?.updated_at || "");
       return Response.json({ signedIn: true, ...(await techPayload(db, SHARED_TECH_USERNAME, "shared")) },
-        { headers: { "Set-Cookie": await createTechCookie(secret, SHARED_TECH_USERNAME, await sharedTechVersion(pin), Date.now(), "shared") } });
+        { headers: { "Set-Cookie": await createTechCookie(secret, SHARED_TECH_USERNAME, version, Date.now(), "shared") } });
     }
     const row = await pinRow(db, initials);
     if (!row) return Response.json({ error: "No PIN is set for this tech yet. Ask a writer." }, { status: 401 });
@@ -146,7 +154,7 @@ export async function POST(request: Request) {
     // Only the tech's own jobs.
     const job = jobs.find((item) => item.ro === String(body.ro) && item.tech === initials && !hiddenFromTech(item));
     if (!job) return Response.json({ error: "Not your job" }, { status: 403 });
-    const kinds = ["note", "Need parts", "Wrong part", "Need help", "Waiting approval", "Found more work", "Done", "Diag Done"];
+    const kinds = ["note", "Need parts", "Wrong part", "Need help", "Waiting approval", "Found more work", "Found an issue, attempting to fix", "Done", "Diag Done"];
     const pct = body.percentComplete === null || body.percentComplete === undefined || String(body.percentComplete) === "" ? null
       : Math.max(0, Math.min(100, Number(body.percentComplete) || 0));
     await db.prepare(`INSERT INTO board_job_updates (ro, kind, percent_complete, comment, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)`)

@@ -57,6 +57,13 @@ const worker = {
     } catch (error) {
       console.error("bayscan cron failed", error);
     }
+    try {
+      const { runMorningDigest } = await import("../app/tech-board/morning-digest");
+      const scheduledTime = ( _event as { scheduledTime?: number } | null)?.scheduledTime;
+      await runMorningDigest(env, scheduledTime);
+    } catch (error) {
+      console.error("morning digest failed", error);
+    }
   },
 };
 

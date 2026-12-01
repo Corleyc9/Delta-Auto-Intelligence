@@ -48,7 +48,7 @@ Configure these on the Worker. Never commit values.
 | Name | Used for |
 | --- | --- |
 | `DASHBOARD_PASSWORD` | Shared login for user `delta` |
-| `TECH_SCHEDULE_PIN` | Shop schedule PIN for username `tech` on `/tech` (4–8 digits). View-only full schedule. Never commit the value. |
+| `TECH_SCHEDULE_PIN` | Optional override for the shop schedule PIN (username `tech`). Leave unset and set the PIN on the Tech Board instead. Never commit the value. |
 | `DASHBOARD_SESSION_SECRET` | Signs `delta_dashboard_session` (falls back to the dashboard password if unset) |
 | `PAYROLL_PASSWORD` | Second password for the payroll calculator |
 | `PAYROLL_SESSION_SECRET` | Signs `delta_payroll_session` |
@@ -237,7 +237,9 @@ There is one **Bay Scan** button, in the Tech Board page header (above the day t
 
 ## Shop schedule sign-in (v1.6.27)
 
-Techs open `/tech` (the iPhone home-screen icon opens this PIN screen). Username `tech` plus the Worker secret `TECH_SCHEDULE_PIN` shows every tech’s column and every day, including appointments, Needs placing, and Unassigned. That sign-in cannot move, resize, place, edit, or delete anything. A tech’s own initials and personal PIN still mark % done, status, estimate, and comments on that tech’s own jobs, and can still send a suggestion. Time off and job requests from `/tech` are refused. Writers stay on the shared `delta` login with the same edit rights as before. Set the PIN with `npx wrangler secret put TECH_SCHEDULE_PIN`. Do not put the PIN in git or in a pull request.
+Techs open `/tech` (the iPhone home-screen icon opens this PIN screen). Username `tech` shows every tech’s column and every day, including appointments, Needs placing, and Unassigned. That sign-in cannot move, resize, place, edit, or delete anything. A writer signed in as `delta` sets the shop PIN on the Tech Board (Shop schedule). It is stored only as a salted hash. A Worker secret `TECH_SCHEDULE_PIN`, if set, overrides that hash. Do not put the PIN in git, chat, or a pull request. A tech’s own initials and personal PIN still mark % done, status, estimate, and comments on that tech’s own jobs, and can still send a suggestion. Time off and job requests from `/tech` are refused. Writers stay on the shared `delta` login with the same edit rights as before.
+
+Job cards show a concern, a parts status, and labor lines only when the reader includes them on each job: `concern` (or `customerConcern` / `complaint`), `partsStatus`, and `laborLines` as `{ "name", "hours" }`. The Tech Board payload this repo already reads has `laborData[].hours` and `technicianFullName` only. It does not include a concern, a parts status, or a labor-line name, so those lines stay blank until the shop reader sends the three fields above. Nothing is written back to Tekmetric.
 
 The button stores one scan request with **no RO** (`ro`, `roId`, and `vin` are empty). Pressing again while any request is still active (`pending`, `claimed`, or `scanning`) does not start another one; the status line keeps showing the active request. The board polls every 4 seconds only while a request is active, and every 60 seconds otherwise.
 

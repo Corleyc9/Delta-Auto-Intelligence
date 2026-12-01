@@ -29,21 +29,24 @@ test("approved job with a Tekmetric tech goes on that tech's first open slot tod
   assert.equal(job.tech, "SW"); assert.equal(job.laneDate, "2026-11-04"); assert.equal(job.startMinute, 120); assert.equal(job.autoPlaced, true);
 });
 
-test("unassigned job uses the skill chart; brake job goes to a B-level tech, never Mario", () => {
-  const board = schedule([ro("40001", "Rear brakes", 1.5)], [], techs, opts);
-  const job = live(board, "40001");
-  assert.ok(["MC", "BC"].includes(job.tech)); assert.equal(job.autoPlaced, true);
+test("a job Tekmetric has not assigned stays in Needs placing", () => {
+  const job = live(schedule([ro("40001", "Rear brakes", 1.5)], [], techs, opts), "40001");
+  assert.equal(job.tech, "UN");
+  assert.match(job.needsPlacing, /not assigned/);
+  assert.notEqual(job.autoPlaced, true);
 });
 
-test("diag lands in the 8–10 needs-diag window", () => {
-  const board = schedule([ro("40002", "Diag check engine light", 1, { label: "Needs Diag" })], [], techs, opts);
-  const job = live(board, "40002");
-  assert.ok(["SW", "AN"].includes(job.tech)); assert.ok(job.startMinute >= 0 && job.startMinute + 60 <= 120);
+test("diag with a Tekmetric tech lands in the 8–10 window; an unassigned diag stays unassigned", () => {
+  const job = live(schedule([ro("40002", "Diag check engine light", 1, { label: "Needs Diag" }, { techInitials: "SW", technician: "Stacy" })], [], techs, opts), "40002");
+  assert.equal(job.tech, "SW");
+  assert.ok(job.startMinute >= 0 && job.startMinute + 60 <= 120);
+  const open = live(schedule([ro("40002b", "Diag check engine light", 1, { label: "Needs Diag" })], [], techs, opts), "40002b");
+  assert.equal(open.tech, "UN");
 });
 
-test("no tech fits or day full → Needs placing (Unassigned, today), never a later day", () => {
+test("no tech assigned or the assigned tech's day is full → Needs placing (Unassigned, today), never a later day", () => {
   const hybrid = live(schedule([ro("40003", "Hybrid inverter diag", 1)], [], techs, opts), "40003");
-  assert.equal(hybrid.tech, "UN"); assert.match(hybrid.needsPlacing, /Devin/);
+  assert.equal(hybrid.tech, "UN"); assert.match(hybrid.needsPlacing, /not assigned/);
   const full = [{ ro: "C-1", tech: "SW", laneDate: "2026-11-04", position: 0, startMinute: 120, pinned: true, placedBy: "writer", custom: true, title: "Big job", durationMinutes: 360 }];
   const job = live(schedule([ro("40004", "Engine swap", 3, {}, { techInitials: "SW", technician: "Stacy" })], full, techs, opts), "40004");
   assert.equal(job.tech, "UN"); assert.equal(job.laneDate, "2026-11-04"); assert.match(job.needsPlacing, /full/);

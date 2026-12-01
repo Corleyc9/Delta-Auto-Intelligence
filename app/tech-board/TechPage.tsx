@@ -12,12 +12,13 @@ import { checkinRo, type Checkin } from "./dtc";
 import { latestByRo, type IdentifixRequest } from "./identifix";
 import { IdentifixResults } from "./IdentifixPanel";
 import type { Suggestion } from "./suggestions";
+import { JobFacts } from "./JobFacts";
 import TechBoardPanel, { type Board } from "./TechBoardPanel";
 
 // /tech: shop schedule (username tech) is the whole board, view only. A personal PIN still updates that tech's own jobs.
 // The server limits a tech session to /tech and /api/tech.
 
-type Job = { ro: string; roNumber?: string; jobName?: string; customer: string; vehicle: string; label: string; status: string; startMinute: number; durationMinutes: number;
+type Job = { ro: string; roNumber?: string; jobName?: string; customer: string; vehicle: string; label: string; status: string; startMinute: number; durationMinutes: number; jobDetail?: string | null;
   laborGuideHours: number; techEstimateHours?: number | null; apptKey?: string | null; apptInfo?: string | null; custom?: boolean; title?: string; linkedRo?: string | null; carriedOver?: boolean; detailUrl: string };
 type PoolJob = { ro: string; roNumber?: string; jobName?: string; customer: string; vehicle: string; label: string; hours: number; durationMinutes: number };
 type Data = {
@@ -33,7 +34,7 @@ type Data = {
   requests?: { id: number; ro: string; status: string; createdAt: string }[];
   scanRequest?: ScanRequestView | null;
 };
-const ISSUES = ["Need parts", "Wrong part", "Need help", "Waiting approval", "Found more work", "Done", "Diag Done"];
+const ISSUES = ["Need parts", "Wrong part", "Need help", "Waiting approval", "Found more work", "Found an issue, attempting to fix", "Done", "Diag Done"];
 const clock = (dayStart: number, minute: number) => {
   const total = dayStart + minute, h = Math.floor(total / 60), m = total % 60;
   return `${((h + 11) % 12) + 1}${m ? `:${String(m).padStart(2, "0")}` : ""} ${h < 12 ? "AM" : "PM"}`;
@@ -117,6 +118,7 @@ export default function TechPage({ initial }: { initial?: Data }) {
                 <strong>{title(job)}</strong>
                 <span>{job.vehicle}{job.vehicle ? " · " : ""}{hoursText(job.durationMinutes)}{pct !== null ? ` · ${pct}%` : ""}{job.carriedOver ? " · Carried over" : ""}{String(job.apptKey || "").startsWith("Y|") ? " · 🔒 Customer coming" : ""}{job.status === "diag" ? " · Diag" : ""}</span>
                 {apptSummary(job.apptInfo) && <span className="tech-appt">📋 {apptSummary(job.apptInfo)}</span>}
+                <JobFacts detail={job.jobDetail} />
               </div>
               {openRo === job.ro && job.custom && <ApptDetails info={job.apptInfo} />}
               {!job.custom && <div className="tb-quick tech-quick">{[25, 50, 75, 100].map((value) => (
@@ -152,6 +154,7 @@ function TechTicket({ job, latest, busy, post, dayStart, identifix = false, chec
   return (
     <div className="tech-ticket" data-testid="tech-ticket">
       <ApptDetails info={job.apptInfo} />
+      <JobFacts detail={job.jobDetail} />
       <dl className="tb-facts">
         <div><dt>Customer</dt><dd>{job.customer || "—"}</dd></div>
         <div><dt>Label</dt><dd>{job.label || "Unlabeled"}</dd></div>
