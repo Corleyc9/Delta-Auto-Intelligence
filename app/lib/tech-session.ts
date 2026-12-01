@@ -2,7 +2,12 @@
 // PINs are stored only as PBKDF2-SHA256 hashes with a per-tech random salt.
 
 export const TECH_COOKIE = "delta_tech_session";
+/** Shared shop login. Personal sign-ins last longer and slide on each visit. */
 export const TECH_SESSION_SECONDS = 12 * 60 * 60;
+export const PERSONAL_TECH_SESSION_SECONDS = 30 * 24 * 60 * 60;
+export function techSessionSeconds(role: "personal" | "shared" = "personal") {
+  return role === "shared" ? TECH_SESSION_SECONDS : PERSONAL_TECH_SESSION_SECONDS;
+}
 export const PIN_ITERATIONS = 100_000;
 /** Shared shop-schedule login. The secret itself is only the Worker secret TECH_SCHEDULE_PIN. */
 export const SHARED_TECH_USERNAME = "tech";
@@ -91,11 +96,12 @@ const unb64 = (value: string) => atob(value.replace(/-/g, "+").replace(/_/g, "/"
  * SameSite=Lax so iOS keeps the cookie when the home-screen icon opens the app (Strict is dropped on that launch).
  */
 export async function createTechCookie(secret: string, initials: string, version: string, now = Date.now(), role: "personal" | "shared" = "personal") {
+  const seconds = techSessionSeconds(role);
   const payload = role === "shared"
-    ? { t: initials, v: version, exp: now + TECH_SESSION_SECONDS * 1000, role }
-    : { t: initials, v: version, exp: now + TECH_SESSION_SECONDS * 1000 };
+    ? { t: initials, v: version, exp: now + seconds * 1000, role }
+    : { t: initials, v: version, exp: now + seconds * 1000 };
   const encoded = b64(JSON.stringify(payload));
-  return `${TECH_COOKIE}=${encoded}.${await hmac(secret, encoded)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${TECH_SESSION_SECONDS}`;
+  return `${TECH_COOKIE}=${encoded}.${await hmac(secret, encoded)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${seconds}`;
 }
 export const clearTechCookie = () => `${TECH_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
 

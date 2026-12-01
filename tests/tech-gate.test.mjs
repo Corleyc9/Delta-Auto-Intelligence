@@ -41,7 +41,9 @@ test("forged or expired tech cookies do not count; writers and anonymous request
   const tech = cookieOf(await createTechCookie(secret, "MC", "v1"));
   const forged = tech.replace(/\.[0-9a-f]+$/, ".00");
   assert.equal(await readTechSession(forged, secret), null);
-  const expired = cookieOf(await createTechCookie(secret, "MC", "v1", Date.now() - 13 * 3600 * 1000));
+  const stillGood = cookieOf(await createTechCookie(secret, "MC", "v1", Date.now() - 13 * 3600 * 1000));
+  assert.equal((await readTechSession(stillGood, secret))?.initials, "MC");
+  const expired = cookieOf(await createTechCookie(secret, "MC", "v1", Date.now() - 31 * 24 * 3600 * 1000));
   assert.equal(await readTechSession(expired, secret), null);
   assert.equal(await gate("/api/job-board", null), null); // normal auth still applies downstream
   assert.equal(await gate("/api/job-board", `${tech}; ${await writerCookie()}`), null); // a signed-in writer keeps full access

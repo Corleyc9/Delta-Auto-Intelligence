@@ -193,5 +193,5 @@ test("the board and the tech PIN page each have one Bay Scan button, and Unmatch
   assert.match(src("../app/tech-board/bayscan-photo.ts"), /scanId/);
   assert.match(src("../README.md"), /Done — no matching RO, sent to Unmatched/);
   assert.match(src("../README.md"), /"ro": null/);
-  assert.match(APP_VERSION, /^v1\.6\.2[6-9]$/);
+  assert.match(APP_VERSION, /^v1\.6\.(2[6-9]|[3-9]\d)$/);
 });

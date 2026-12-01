@@ -17,7 +17,7 @@ const ro = (n, extra = {}) => ({ roNumber: n, label: "Ready", section: "work-in-
   jobs: [{ jobId: "1", name: "Brakes", hours: 1, order: 1, approved: true, techInitials: null, technician: null, ...extra }] });
 
 test("build is v1.6.28", () => {
-  assert.match(APP_VERSION, /^v1\.6\.2[89]$/);
+  assert.match(APP_VERSION, /^v1\.6\.(2[89]|[3-9]\d)$/);
 });
 
 test("auto-place follows Tekmetric's tech and leaves unassigned work for the writers", () => {

@@ -1206,7 +1206,17 @@ body {
 .tech-job-main { display: flex; flex-direction: column; gap: 2px; cursor: pointer; }
 .tech-time { font-size: 12px; opacity: .7; }
 .tech-quick { position: static; margin-top: 8px; display: flex; gap: 6px; }
-.tech-quick button { flex: 1; height: auto; min-height: 40px; padding: 10px 0; font-size: 15px; }
+.tech-quick button { flex: 1; height: auto; min-height: 48px; padding: 10px 0; font-size: 16px; }
+.tech-my { max-width: 640px; }
+.tech-my-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+.tech-my-head h2 { margin: 0; }
+.tech-schedule-toggle, .tech-signout, .tech-comment-send { min-height: 48px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,.16); background: #15191d; color: #e8eef4; font-size: 16px; font-weight: 700; }
+.tech-tap { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.tech-tap button, .tech-flags button { min-height: 48px; border-radius: 10px; border: 1px solid rgba(255,255,255,.16); background: #101820; color: #e8eef4; font-size: 16px; font-weight: 800; padding: 8px; }
+.tech-tap button.active, .tech-flags button.active { border-color: #31c48d; background: rgba(49,196,141,.16); }
+.tech-flags { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.tech-flags button:last-child { grid-column: 1 / -1; }
+.tech-comment-send { width: 100%; margin-top: 8px; }
 .tech-ticket { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); display: grid; gap: 10px; }
 .tech-ticket textarea, .tech-ticket input { font-size: 16px; }
 .tech-last-comment { color: var(--muted); font-size: 13px; margin: 0; }

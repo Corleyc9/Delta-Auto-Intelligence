@@ -309,5 +309,5 @@ test("device routes reject a bad key and do not take the bot key", async () => {
   assert.match(src("../README.md"), /POST \/api\/bayscan\/scan-request\/claim/);
   assert.match(src("../README.md"), /scanRequestId/);
   assert.match(src("../README.md"), /Bay Scan dongle/);
-  assert.match(APP_VERSION, /^v1\.6\.2[3-9]$/);
+  assert.match(APP_VERSION, /^v1\.6\.(2[3-9]|[3-9]\d)$/);
 });
