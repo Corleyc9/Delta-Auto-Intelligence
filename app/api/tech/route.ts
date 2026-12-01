@@ -30,6 +30,15 @@ async function shopPin() {
   return schedulePinFrom(await runtimeEnv().catch(() => ({})) as Record<string, unknown>);
 }
 
+/** Personal visits slide the 30-day cookie. Shared shop sessions keep the shorter cookie from sign-in. */
+async function personalCookie(db: Awaited<ReturnType<typeof techBoardDb>>, who: TechWho) {
+  if (who.role !== "personal") return null;
+  const secret = sessionSecretFrom(await runtimeEnv().catch(() => ({})));
+  const row = await pinRow(db, who.initials);
+  if (!secret || !row) return null;
+  return createTechCookie(secret, who.initials, String(row.updated_at), Date.now(), "personal");
+}
+
 async function session(db: Awaited<ReturnType<typeof techBoardDb>>): Promise<TechWho | null> {
   const secret = sessionSecretFrom(await runtimeEnv().catch(() => ({})));
   const current = await readTechSession((await headers()).get("cookie"), secret);
@@ -86,7 +95,9 @@ export async function GET() {
       techs: techs.filter((tech) => tech.active).map((tech) => ({ initials: tech.initials, name: tech.name })),
     });
   }
-  return Response.json({ signedIn: true, ...(await techPayload(db, who.initials, who.role)) });
+  const payload = { signedIn: true, ...(await techPayload(db, who.initials, who.role)) };
+  const cookie = await personalCookie(db, who);
+  return Response.json(payload, cookie ? { headers: { "Set-Cookie": cookie } } : undefined);
 }
 
 export async function POST(request: Request) {
@@ -188,5 +199,7 @@ export async function POST(request: Request) {
     const own = (await loadJobs(db)).find((item) => item.ro === String(body.ro) && item.tech === initials);
     if (own && await applyRipple(db, own.ro, stamp)) await recomputeTechBoard(db);
   }
-  return Response.json({ signedIn: true, ...(await techPayload(db, initials, who.role)) });
+  const payload = { signedIn: true, ...(await techPayload(db, initials, who.role)) };
+  const cookie = await personalCookie(db, who);
+  return Response.json(payload, cookie ? { headers: { "Set-Cookie": cookie } } : undefined);
 }

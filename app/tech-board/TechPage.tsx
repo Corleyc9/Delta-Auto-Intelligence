@@ -18,7 +18,7 @@ import TechBoardPanel, { type Board } from "./TechBoardPanel";
 // /tech: shop schedule (username tech) is the whole board, view only. A personal PIN still updates that tech's own jobs.
 // The server limits a tech session to /tech and /api/tech.
 
-type Job = { ro: string; roNumber?: string; jobName?: string; customer: string; vehicle: string; label: string; status: string; startMinute: number; durationMinutes: number; jobDetail?: string | null;
+type Job = { ro: string; roNumber?: string; jobName?: string; customer: string; vehicle: string; label: string; status: string; startMinute: number; durationMinutes: number; jobOrder?: number; jobDetail?: string | null;
   laborGuideHours: number; techEstimateHours?: number | null; apptKey?: string | null; apptInfo?: string | null; custom?: boolean; title?: string; linkedRo?: string | null; carriedOver?: boolean; detailUrl: string };
 type PoolJob = { ro: string; roNumber?: string; jobName?: string; customer: string; vehicle: string; label: string; hours: number; durationMinutes: number };
 type Data = {
@@ -35,14 +35,12 @@ type Data = {
   scanRequest?: ScanRequestView | null;
 };
 const ISSUES = ["Need parts", "Wrong part", "Need help", "Waiting approval", "Found more work", "Found an issue, attempting to fix", "Done", "Diag Done"];
+const TAP_FLAGS = ["Need parts", "Need help", "Waiting approval", "Found more work", "Found an issue, attempting to fix"];
 const clock = (dayStart: number, minute: number) => {
   const total = dayStart + minute, h = Math.floor(total / 60), m = total % 60;
   return `${((h + 11) % 12) + 1}${m ? `:${String(m).padStart(2, "0")}` : ""} ${h < 12 ? "AM" : "PM"}`;
 };
 const hoursText = (minutes: number) => `${(Math.round(minutes / 6) / 10).toFixed(1)}h`;
-const title = (job: { customer?: string; ro: string; roNumber?: string; jobName?: string; custom?: boolean; linkedRo?: string | null; title?: string }) =>
-  job.custom && !job.linkedRo ? (job.title || "Custom block")
-    : `${job.customer ? `${job.customer} · ` : ""}RO#${job.custom ? job.linkedRo : (job.roNumber || job.ro)}${!job.custom && job.jobName ? ` · ${job.jobName}` : ""}`;
 export default function TechPage({ initial }: { initial?: Data }) {
   const [data, setData] = useState<Data | null>(initial ?? null);
   const [initials, setInitials] = useState(SHARED_TECH_USERNAME);
@@ -50,6 +48,8 @@ export default function TechPage({ initial }: { initial?: Data }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [openRo, setOpenRo] = useState<string | null>(null);
+  const [showSchedule, setShowSchedule] = useState(false);
+  const [comments, setComments] = useState<Record<string, string>>({});
 
   const load = useCallback(() => {
     if (initial) return;
@@ -90,8 +90,10 @@ export default function TechPage({ initial }: { initial?: Data }) {
   const tech = data.tech!;
   const shared = data.role === "shared";
   const latest = (ro: string) => data.updates?.find((update) => update.ro === ro);
+  const mine = (data.jobs ?? []).filter((job) => !hiddenFromTech(job)).sort((a, b) => a.startMinute - b.startMinute || (a.jobOrder ?? 0) - (b.jobOrder ?? 0));
+  const scheduleOpen = shared || showSchedule;
   return (
-    <main className="tech-page tech-schedule-page">
+    <main className={`tech-page ${scheduleOpen ? "tech-schedule-page" : "tech-my-page"}`}>
       <header className="tech-head">
         <div><p className="panel-kicker">DELTA AUTO · TECH · Build {data.version}</p><h1>{shared ? "Shop schedule" : tech.name}</h1>
           <p>{shared ? "View only. Every tech, every day." : new Date(`${data.today}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" })}</p></div>
@@ -101,35 +103,51 @@ export default function TechPage({ initial }: { initial?: Data }) {
               onClick={() => void post({ action: "bayscan-scan-request" })}>Bay Scan</button>
             {data.scanRequest ? <p className="tb-bayscan-status" data-testid="bayscan-tech-status" data-status={data.scanRequest.status} role="status">{boardScanStatusText(data.scanRequest)}</p> : null}
           </div>
-          <button onClick={() => post({ action: "logout" }).then(() => { setData(null); fetch("/api/tech").then((r) => r.json()).then(setData); })}>Sign out</button>
+          <button type="button" className="tech-signout" onClick={() => post({ action: "logout" }).then(() => { setData(null); setShowSchedule(false); fetch("/api/tech").then((r) => r.json()).then(setData); })}>Sign out</button>
         </div>
       </header>
       {error && <p className="tech-error">{error}</p>}
-      {data.schedule && <TechBoardPanel mode="tech" viewerInitials={shared ? "" : tech.initials} initial={data.schedule} onTechUpdate={(body) => post(body)} />}
-      {!shared && <section className="tech-section">
-        <h2>My day</h2>
-        {(data.jobs ?? []).length === 0 && <p className="tb-empty">Nothing on your column today.</p>}
-        <ul className="tech-jobs">{(data.jobs ?? []).filter((job) => !hiddenFromTech(job)).map((job) => {
-          const pct = latest(job.ro)?.percentComplete ?? null;
+      {!shared && <section className="tech-section tech-my" data-testid="tech-my-jobs">
+        <div className="tech-my-head">
+          <h2>My jobs</h2>
+          <button type="button" className="tech-schedule-toggle" data-testid="tech-schedule-toggle" aria-pressed={showSchedule}
+            onClick={() => setShowSchedule((open) => !open)}>{showSchedule ? "Hide full schedule" : "Full schedule"}</button>
+        </div>
+        {mine.length === 0 && <p className="tb-empty">Nothing on your column today.</p>}
+        <ul className="tech-jobs">{mine.map((job) => {
+          const update = latest(job.ro);
+          const pct = update?.percentComplete ?? null;
+          const note = comments[job.ro] ?? "";
           return (
-            <li key={job.ro} className="tech-job" style={{ borderLeftColor: cardColor(job, latest(job.ro)?.kind) }}>
-              <div className="tech-job-main" role="button" aria-expanded={openRo === job.ro} title="Tap for status, % done, estimate and comments" tabIndex={0} onClick={() => setOpenRo(openRo === job.ro ? null : job.ro)}>
+            <li key={job.ro} className="tech-job" style={{ borderLeftColor: cardColor(job, update?.kind) }}>
+              <div className="tech-job-main" role="button" aria-expanded={openRo === job.ro} tabIndex={0} onClick={() => setOpenRo(openRo === job.ro ? null : job.ro)}>
                 <span className="tech-time">{job.status === "front-office" || job.startMinute < 0 ? (job.startMinute > -90 && job.startMinute < 0 ? "7–8 AM" : "6–7 AM · Front office") : <>{clock(tech.dayStartMinute, job.startMinute)} – {clock(tech.dayStartMinute, wallEnd(job.startMinute, job.durationMinutes))}</>}</span>
-                <strong>{title(job)}</strong>
-                <span>{job.vehicle}{job.vehicle ? " · " : ""}{hoursText(job.durationMinutes)}{pct !== null ? ` · ${pct}%` : ""}{job.carriedOver ? " · Carried over" : ""}{String(job.apptKey || "").startsWith("Y|") ? " · 🔒 Customer coming" : ""}{job.status === "diag" ? " · Diag" : ""}</span>
+                <strong>RO#{job.custom ? (job.linkedRo || job.ro) : (job.roNumber || job.ro)}{job.jobName ? ` · ${job.jobName}` : ""}</strong>
+                <span>{job.vehicle || "Vehicle not listed"}{pct !== null ? ` · ${pct}%` : ""}{job.carriedOver ? " · Carried over" : ""}{String(job.apptKey || "").startsWith("Y|") ? " · 🔒 Customer coming" : ""}</span>
                 {apptSummary(job.apptInfo) && <span className="tech-appt">📋 {apptSummary(job.apptInfo)}</span>}
-                <JobFacts detail={job.jobDetail} />
               </div>
+              <JobFacts detail={job.jobDetail} />
+              {!job.custom && <div className="tech-tap" data-testid="tech-tap">{[25, 50, 75].map((value) => (
+                <button key={value} type="button" className={pct === value ? "active" : ""} disabled={busy} aria-label={`Mark ${value}% complete`}
+                  onClick={() => post({ action: "update", ro: job.ro, kind: "note", percentComplete: value })}>{value}%</button>
+              ))}<button type="button" className={pct === 100 ? "active" : ""} disabled={busy} aria-label="Mark Done"
+                onClick={() => post({ action: "update", ro: job.ro, kind: job.status === "diag" ? "Diag Done" : "Done", percentComplete: 100 })}>Done</button></div>}
+              {!job.custom && <div className="tech-flags" data-testid="tech-flags">{TAP_FLAGS.map((flag) => (
+                <button key={flag} type="button" className={update?.kind === flag ? "active" : ""} disabled={busy}
+                  onClick={() => post({ action: "update", ro: job.ro, kind: flag, percentComplete: pct, comment: "" })}>{flag}</button>
+              ))}</div>}
+              {!job.custom && <label className="tb-comment">Comment (optional)<textarea rows={2} value={note} placeholder="Optional note for the writers"
+                onChange={(event) => setComments({ ...comments, [job.ro]: event.target.value })} /></label>}
+              {!job.custom && note.trim() && <button type="button" className="tech-comment-send" disabled={busy}
+                onClick={() => post({ action: "update", ro: job.ro, kind: "note", percentComplete: pct, comment: note }).then((ok) => { if (ok) setComments({ ...comments, [job.ro]: "" }); })}>Send comment</button>}
               {openRo === job.ro && job.custom && <ApptDetails info={job.apptInfo} />}
-              {!job.custom && <div className="tb-quick tech-quick">{[25, 50, 75, 100].map((value) => (
-                <button key={value} className={pct === value ? "active" : ""} disabled={busy} aria-label={`Mark ${value}% complete`}
-                  onClick={() => post({ action: "update", ro: job.ro, kind: value === 100 ? (job.status === "diag" ? "Diag Done" : "Done") : "note", percentComplete: value })}>{value === 100 ? "Done" : `${value}%`}</button>))}</div>}
-              {openRo === job.ro && !job.custom && <TechTicket key={job.ro} identifix={Boolean(data.features?.identifix)} checkin={(data.checkins ?? []).find((item) => item.ro === checkinRo(job))} identifixResult={data.features?.identifixResults ? latestByRo(data.identifixRequests ?? []).get(checkinRo(job)) ?? null : null} job={job} latest={latest(job.ro)} busy={busy} post={post} dayStart={tech.dayStartMinute} />}
+              {openRo === job.ro && !job.custom && <TechTicket key={job.ro} identifix={Boolean(data.features?.identifix)} checkin={(data.checkins ?? []).find((item) => item.ro === checkinRo(job))} identifixResult={data.features?.identifixResults ? latestByRo(data.identifixRequests ?? []).get(checkinRo(job)) ?? null : null} job={job} latest={update} busy={busy} post={post} dayStart={tech.dayStartMinute} />}
             </li>
           );
         })}</ul>
       </section>}
-      {!shared && <section className="tech-section">
+      {scheduleOpen && data.schedule && <TechBoardPanel mode="tech" viewerInitials={shared ? "" : tech.initials} initial={data.schedule} onTechUpdate={(body) => post(body)} />}
+      {!shared && <section className="tech-section tech-my">
         <SuggestionBox mode="tech" suggestions={data.suggestions ?? []} busy={busy} onSubmit={(value) => post({ action: "suggest", ...value })} />
       </section>}
     </main>

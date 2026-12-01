@@ -28,5 +28,5 @@ test("job names stay on the card and Bay Scan is not on that row", () => {
   const quickAt = panel.indexOf('className="tb-quick"');
   assert.ok(vehicleAt > 0 && quickAt > vehicleAt && jobsAt > quickAt, "on the schedule card the job names stay below the vehicle line and the percent buttons");
   assert.match(css, /\.tb-card-jobs \{[^}]*margin-top:\s*auto/);
-  assert.match(APP_VERSION, /^v1\.6\.2[5-9]$/);
+  assert.match(APP_VERSION, /^v1\.6\.(2[5-9]|[3-9]\d)$/);
 });

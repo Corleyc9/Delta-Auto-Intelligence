@@ -38,5 +38,5 @@ test("Bay Scan is one header button, not a control on each RO card or in the dra
   assert.match(src("../app/globals.css"), /min-height:\s*48px/);
   assert.match(src("../app/globals.css"), /touch-action:\s*manipulation/);
   assert.match(src("../README.md"), /Requested…/);
-  assert.match(APP_VERSION, /^v1\.6\.2[4-9]$/);
+  assert.match(APP_VERSION, /^v1\.6\.(2[4-9]|[3-9]\d)$/);
 });
