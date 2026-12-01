@@ -138,6 +138,7 @@ const BOARD_JOB_ADDED_COLUMNS = [
   "hidden INTEGER NOT NULL DEFAULT 0", "duration_override_minutes INTEGER", "linked_ro TEXT", "carried_over INTEGER NOT NULL DEFAULT 0", "ro_number TEXT NOT NULL DEFAULT ''", "job_name TEXT NOT NULL DEFAULT ''", "job_order INTEGER NOT NULL DEFAULT 0", "logged_seconds INTEGER", "appt_key TEXT", "appt_info TEXT",
   "auto_placed INTEGER NOT NULL DEFAULT 0", "needs_placing TEXT", // v1.6.16
   "job_detail TEXT", // v1.6.28 concern, parts, labor lines
+  "tech_mismatch TEXT", // v1.6.31 writer/custom block that disagrees with the Tekmetric tech
 ];
 
 export async function initializeTechBoard(db: D1) {
@@ -240,6 +241,7 @@ export function rowToJob(row: Record<string, unknown>): BoardJob {
     apptKey: row.appt_key ? String(row.appt_key) : null, apptInfo: row.appt_info ? String(row.appt_info) : null,
     autoPlaced: Number(row.auto_placed) === 1, needsPlacing: row.needs_placing ? String(row.needs_placing) : null,
     jobDetail: row.job_detail ? String(row.job_detail) : null,
+    techMismatch: row.tech_mismatch ? String(row.tech_mismatch) : null,
   };
 }
 
@@ -348,15 +350,16 @@ export async function recomputeTechBoard(db: D1, orders?: BoardRepairOrder[], no
   for (const job of jobs) {
     statements.push(db.prepare(`INSERT INTO board_jobs (ro, vehicle, customer, label, detail_url, tech, assigned_tech,
       labor_guide_hours, tech_estimate_hours, lane_date, position, start_minute, duration_minutes, pinned, placed_by,
-      status, in_diag_block, started_at, updated_at, title, note, custom, hidden, duration_override_minutes, linked_ro, carried_over, ro_number, job_name, job_order, logged_seconds, appt_key, appt_info, auto_placed, needs_placing, job_detail)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      status, in_diag_block, started_at, updated_at, title, note, custom, hidden, duration_override_minutes, linked_ro, carried_over, ro_number, job_name, job_order, logged_seconds, appt_key, appt_info, auto_placed, needs_placing, job_detail, tech_mismatch)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(job.ro, job.vehicle, job.customer, job.label, job.detailUrl, job.tech, job.assignedTech, job.laborGuideHours,
         job.techEstimateHours, job.laneDate, job.position, job.startMinute, job.durationMinutes, job.pinned ? 1 : 0,
         job.placedBy, job.status, job.inDiagBlock ? 1 : 0, job.startedAt, job.updatedAt, job.title, job.note,
-        job.custom ? 1 : 0, job.hidden ? 1 : 0, job.durationOverrideMinutes, job.custom ? job.linkedRo : null, job.carriedOver ? 1 : 0, job.roNumber, job.jobName, job.jobOrder, job.loggedSeconds ?? null, job.apptKey ?? null, job.apptInfo ?? null, job.autoPlaced ? 1 : 0, job.needsPlacing ?? null, job.jobDetail ?? null));
+        job.custom ? 1 : 0, job.hidden ? 1 : 0, job.durationOverrideMinutes, job.custom ? job.linkedRo : null, job.carriedOver ? 1 : 0, job.roNumber, job.jobName, job.jobOrder, job.loggedSeconds ?? null, job.apptKey ?? null, job.apptInfo ?? null, job.autoPlaced ? 1 : 0, job.needsPlacing ?? null, job.jobDetail ?? null, job.techMismatch ?? null));
   }
   await db.batch(statements);
   await logAutoPlacements(db, priorJobs, jobs, techs, now.toISOString()).catch(() => undefined);
+  await logTekTechSync(db, priorJobs, jobs, now.toISOString()).catch(() => undefined);
   return jobs;
 }
 
@@ -383,6 +386,20 @@ async function logAutoPlacements(db: D1, prior: BoardJob[], jobs: BoardJob[], te
     await db.prepare(`INSERT INTO board_change_log (source, actor, action, ro, body_json, created_at) VALUES ('auto-place', 'Tech Board', ?, ?, ?, ?)`)
       .bind(notice.kind, notice.ro.slice(0, 40), JSON.stringify(notice).slice(0, 4000), now).run().catch(() => undefined);
     // v1.6.28: Auto-placed and Needs placing are not Teams cards.
+  }
+}
+
+/** v1.6.31: a quiet change-log line when a recompute moves an auto block onto the current Tekmetric tech (or the pool). No Teams card. */
+async function logTekTechSync(db: D1, prior: BoardJob[], jobs: BoardJob[], now: string) {
+  const before = new Map(prior.map((job) => [job.ro, job]));
+  for (const job of jobs) {
+    if (job.hidden || job.custom || job.pinned || job.ro.includes("~")) continue;
+    const old = before.get(job.ro);
+    if (!old || old.custom || old.hidden || old.tech === job.tech) continue;
+    if (old.pinned && old.placedBy === "writer") continue;
+    const body = JSON.stringify({ ro: job.ro, roNumber: job.roNumber, from: old.tech, to: job.tech }).slice(0, 4000);
+    await db.prepare(`INSERT INTO board_change_log (source, actor, action, ro, body_json, created_at) VALUES ('tek-tech-sync', 'Tech Board', 'tech', ?, ?, ?)`)
+      .bind(job.ro.slice(0, 40), body, now).run().catch(() => undefined);
   }
 }
 

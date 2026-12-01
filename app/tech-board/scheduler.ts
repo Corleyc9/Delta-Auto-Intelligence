@@ -64,11 +64,17 @@ export function expandJobs(orders: BoardRepairOrder[], approvedOnly = false): Bo
   return orders.flatMap((order) => {
     const all = (order.jobs ?? []).filter((job) => !approvedOnly || job.approved === true);
     if (approvedOnly && all.length === 0) return [];
-    // Needs Diag: the diag job must be approved (open) or already done (a finished diag means its repair jobs can go).
-    if (approvedOnly && isNeedsDiag(order.label || "") && !all.some((job) => isDiagJobName(job.name))
+    // Needs Diag: a named diag job must be approved (open) or already done before its repair jobs go.
+    // v1.6.31: if the RO has no diag-shaped job at all, the approved work IS the diag (Coolant Pressure Test). Don't drop it.
+    const anyDiagNamed = (order.jobs ?? []).some((job) => isDiagJobName(job.name));
+    if (approvedOnly && isNeedsDiag(order.label || "") && anyDiagNamed && !all.some((job) => isDiagJobName(job.name))
       && !(order.jobs ?? []).some((job) => job.completed && isDiagJobName(job.name))) return [];
     const jobs = all.filter((job) => !job.completed).sort((a, b) => a.order - b.order);
-    const diagFlag = (job: RoJob | undefined) => (job && isNeedsDiag(order.label || "") ? isDiagJobName(job.name) : undefined);
+    const diagFlag = (job: RoJob | undefined) => {
+      if (!job || !isNeedsDiag(order.label || "")) return undefined;
+      if (anyDiagNamed) return isDiagJobName(job.name);
+      return true;
+    };
     // v1.6.5: a completed diag job (Tekmetric) stays visible in the "Diag done" strip above the grid.
     const doneDiags = order.section === "completed" ? [] : all.filter((job) => job.completed && /diag/i.test(job.name)).map((job) => ({
       ...order, roNumber: jobKey(order.roNumber, job.jobId), parentRo: order.roNumber, jobName: job.name, jobOrder: job.order,
@@ -236,6 +242,8 @@ export type BoardJob = {
   apptKey?: string | null;          // v1.6.8: Tekmetric appointment this block mirrors (id|updated|start|end|tech)
   /** v1.6.16: the board put this approved job on a tech's day by itself (shown as "Auto-placed", posted to Teams). */
   autoPlaced?: boolean;
+  /** v1.6.31: writer-pinned or custom block disagrees with the Tekmetric Tech Board. Chip text, e.g. "Tekmetric: MB". */
+  techMismatch?: string | null;
   /** v1.6.16: approved job the board couldn't place (no tech fits / day full): reason shown in the writers' "Needs placing" list. */
   needsPlacing?: string | null;
 };
@@ -287,11 +295,34 @@ export function normalizeLabel(label: string) {
 export const isNeedsDiag = (label: string) => normalizeLabel(label).includes("needs diag");
 export const isPreSet = (label: string) => /pre-?\s?set/.test(normalizeLabel(label));
 export const isPartArrived = (label: string) => /parts? arrived/.test(normalizeLabel(label));
-const BLOCKED = ["waiting", "on hold", "hold", "parts ordered", "need parts", "verify", "sublet"];
+/**
+ * v1.6.31: explicit shop labels only. "Waiting 4 approval" and "Waiting for approval" are approved
+ * work sitting on a tech's board — they are not Waiting on Parts. A bare "waiting" substring is not enough.
+ */
 export const isBlocked = (label: string) => {
   const value = normalizeLabel(label);
-  return BLOCKED.some((word) => value === word || value.includes(word));
+  if (!value || /^waiting\s*(4|for)\s*approval$/.test(value)) return false;
+  if (value.includes("waiting on parts") || value.includes("parts ordered") || value.includes("need parts")) return true;
+  if (value.includes("waiting/cust") || value.includes("waiting on cust") || value.includes("waiting for cust")) return true;
+  if (value === "hold" || value.includes("on hold") || value.includes("sublet")) return true;
+  if (value === "verify" || value.includes("verify")) return true;
+  return false;
 };
+
+/** The block's tech already matches this job's Tekmetric Tech Board assignment (and the job is schedulable). */
+export function tekAgrees(order: BoardRepairOrder, assignedTech: string | null, tech: string) {
+  if (isBlocked(order.label)) return false;
+  if (order.tekUnassigned) return tech === UNASSIGNED;
+  if (assignedTech) return tech === assignedTech;
+  return true;
+}
+
+/** Chip text when a writer-pinned or custom block disagrees with the Tekmetric Tech Board. */
+export function tekMismatch(order: BoardRepairOrder, assignedTech: string | null) {
+  if (isBlocked(order.label)) return order.tekUnassigned || !assignedTech ? "Tekmetric: Unassigned" : "Tekmetric: Waiting on Parts";
+  if (order.tekUnassigned || !assignedTech) return "Tekmetric: Unassigned";
+  return `Tekmetric: ${assignedTech}`;
+}
 
 /** Decimal labor hours for an RO from synced data (never tenths or minutes). */
 export function laborHoursOf(order: BoardRepairOrder) {
@@ -372,11 +403,11 @@ export type ScheduleOptions = {
   today: string; horizonDays?: number; now?: string; defaultDiagHours?: number; timeOff?: TimeOff[];
   /** Live board: schedule/pool only approved Tekmetric jobs (see expandJobs). */
   approvedOnly?: boolean;
-  /** v1.6.7: board start date (YYYY-MM-DD). An RO not on the board whose first-seen date is before it is ignored. */
+  /** v1.6.7: board start date (YYYY-MM-DD). v1.6.31: a ticket in this recompute's source is still open, so the cutoff does not hide it. */
   startDate?: string; firstSeen?: Record<string, string>;
   /** v1.6.11: schedule-archive appointments from earlier days (front-office rows roll forward until the RO is closed). */
   pastAppointments?: Appointment[];
-  /** v1.6.7: today's placed blocks (tech + time) are set — never moved or replaced; new work only fills open time. */
+  /** v1.6.7: today's blocks stay put when they already match Tekmetric. v1.6.31: a wrong tech, an unassigned job, or waiting-on-parts is not frozen. */
   keepToday?: boolean;
   /** v1.6.8: Tekmetric's schedule — the source of truth for every RO it schedules (tech, day, start, end). */
   tekSchedule?: TekAppointment[];
@@ -413,20 +444,10 @@ export function schedule(
   const result: BoardJob[] = [];
 
   // Open pool = Tekmetric's Unassigned lane exactly: unassigned approved jobs on waiting tickets join it as "waiting".
+  // v1.6.31: do not drop a ticket that is in this source because it was first seen before the board start date.
+  // That cutoff hid live Tech Board jobs (a bumper still on Mario, tires still unassigned). Dead tickets are simply absent from the snapshot.
   const candidates: { order: BoardRepairOrder; kind: JobKind }[] = orders.map((order) => ({ order, kind: order.diagCompleted ? "diag-done" as JobKind : classify(order) ?? (order.tekUnassigned && order.section === "work-in-progress" ? "waiting" as JobKind : null) }))
     .filter((item): item is { order: BoardRepairOrder; kind: JobKind } => item.kind !== null);
-  // v1.6.7 board start date: an RO first seen before it (old / dead tickets) is never added unless it's already on the board
-  // (as a job row or a custom block linked to it).
-  const linkedRos = new Set(existing.filter((row) => row.custom && !row.hidden).map(blockRo).filter(Boolean));
-  const onBoardRo = new Set(existing.filter((row) => !row.custom).map((row) => row.roNumber || parentRoOf(row.ro)));
-  const beforeStart = (order: BoardRepairOrder) => {
-    if (!options.startDate) return false;
-    const ro = order.parentRo ?? order.roNumber;
-    if (prior.has(order.roNumber) || onBoardRo.has(ro) || linkedRos.has(ro) || tekByRo.has(ro)) return false;
-    const seen = options.firstSeen?.[ro];
-    return Boolean(seen && seen < options.startDate);
-  };
-  candidates.splice(0, candidates.length, ...candidates.filter((item) => !beforeStart(item.order)));
 
   const progress = options.progress ?? {};
   const findTech = (employee: string) => {
@@ -509,13 +530,21 @@ export function schedule(
     const link = blockRo(old);
     if (old.tech !== UNASSIGNED && link && old.startMinute >= 0) roSpans(link, old.laneDate).push({ start: old.startMinute, end: wallEnd(old.startMinute, duration) });
     const linked = link ? orders.find((order) => (order.parentRo ?? order.roNumber) === link) ?? rawOrders.find((order) => String(order.roNumber) === link) : undefined;
+    const linkedUnits = link ? orders.filter((order) => (order.parentRo ?? order.roNumber) === link && !order.diagCompleted) : [];
+    const titled = linkedUnits.filter((order) => {
+      const name = String(order.jobName || "").toLowerCase();
+      return Boolean(name && String(old.title || "").toLowerCase().includes(name));
+    });
+    const relevant = titled.length ? titled : linkedUnits;
+    const disagree = relevant.find((order) => !tekAgrees(order, (order.assignedInitials || []).find((initials) => techSet.has(initials)) ?? null, old.tech));
+    const techMismatch = disagree ? tekMismatch(disagree, (disagree.assignedInitials || []).find((initials) => techSet.has(initials)) ?? null) : null;
     result.push({ ro: old.ro, vehicle: linked?.vehicle || old.vehicle || "", customer: linked?.customer || old.customer || "",
       label: linked?.label || old.label || "", detailUrl: linked?.detailUrl || old.detailUrl || "", tech: old.tech, assignedTech: null,
       laborGuideHours: 0, techEstimateHours: null, laneDate: old.laneDate, position: old.position, startMinute: old.startMinute,
       durationMinutes: duration, pinned: true, placedBy: "writer", status: "custom", inDiagBlock: false, startedAt: null,
       updatedAt: now, title: old.title || (old.linkedRo ? "" : "Custom block"), note: old.note || "", custom: true, hidden: false,
       durationOverrideMinutes: duration, linkedRo: old.linkedRo || null, carriedOver: Boolean(old.carriedOver && row.laneDate !== old.laneDate),
-      roNumber: old.linkedRo || old.ro, jobName: "", jobOrder: 0, loggedSeconds: null });
+      roNumber: old.linkedRo || old.ro, jobName: "", jobOrder: 0, loggedSeconds: null, techMismatch });
   }
   // v1.6.12: Tekmetric appointments with no RO yet (a customer booked for a time) → customer-named block at the exact time.
   // Yellow ones are locked. A writer's hand-made block for the same customer/tech/time stands in for it (no duplicate).
@@ -687,7 +716,11 @@ export function schedule(
   const autoPlaceable = (order: BoardRepairOrder, old: ExistingRow | undefined) => {
     const appt = apptByRo.get(order.roNumber);
     if (appt && appt.date > today) return false;
-    return !old || (!old.pinned && (old.tech === UNASSIGNED || Boolean(old.needsPlacing) || Boolean(old.autoPlaced)));
+    if (!old || old.hidden) return true;
+    if (old.pinned && old.placedBy === "writer") return false;
+    if (old.tech === UNASSIGNED || Boolean(old.needsPlacing) || Boolean(old.autoPlaced)) return true;
+    const assigned = (order.assignedInitials || []).find((initials) => techSet.has(initials)) ?? null;
+    return !tekAgrees(order, assigned, old.tech);
   };
   // v1.6.28: auto-place only onto the tech Tekmetric assigned. Unassigned jobs stay in the pool for a writer.
   const autoPlaceJob = (order: BoardRepairOrder, base: Base, _old: ExistingRow | undefined) => {
@@ -714,12 +747,13 @@ export function schedule(
       placed.add(order.roNumber); return;
     }
     if (old?.pinned && old.tech === UNASSIGNED) { // a writer parked it in Unassigned (open pool): it stays there
+      const techMismatch = tekAgrees(order, base.assignedTech, UNASSIGNED) ? null : tekMismatch(order, base.assignedTech);
       result.push({ ...base, tech: UNASSIGNED, laneDate: old.laneDate >= today ? old.laneDate : today, position: 0, startMinute: 0,
-        pinned: true, placedBy: "writer", inDiagBlock: false });
+        pinned: true, placedBy: "writer", inDiagBlock: false, techMismatch });
       placed.add(order.roNumber); return;
     }
-    if (old?.pinned && old.tech !== UNASSIGNED && techSet.has(old.tech) && old.laneDate >= today
-      && tryPlace(base, old.tech, old.laneDate, old.startMinute, {}, false)) return;
+    if (old?.pinned && old.placedBy === "writer" && old.tech !== UNASSIGNED && techSet.has(old.tech) && old.laneDate >= today
+      && tryPlace(base, old.tech, old.laneDate, old.startMinute, tekAgrees(order, base.assignedTech, old.tech) ? {} : { techMismatch: tekMismatch(order, base.assignedTech), pinned: true, placedBy: "writer" }, false)) return;
     if (options.autoPlace && autoPlaceable(order, old)) { autoPlaceJob(order, base, old); return; }
     // Open pool = Tekmetric's Unassigned jobs: not auto-given to a tech (a writer drag or approved request still can).
     if (order.tekUnassigned && !(old?.pinned && techSet.has(old.tech))) {
@@ -747,9 +781,9 @@ export function schedule(
 
   // Build order, every day: 1) Pre-Set appointments at their set time/tech (a writer's drag of one becomes its
   // new set time), 2) Needs Diag in 8–10, 3) carry-over, 4) Part Arrived, 5) other ready work.
-  // T) v1.6.8 Tekmetric schedule: each appointed RO's approved jobs go on the appointment's tech/day, from its start to its
-  // end (jobs stacked in Tekmetric order, the block's work time shared by labor hours). 6–7 AM → -120, 7–8 AM → -60,
-  // Unassigned → pool. The auto-scheduler never moves these. A writer drag sticks until the appointment changes in Tekmetric.
+  // T) v1.6.31: an appointment places only the jobs whose Tekmetric tech is that employee.
+  // A different tech's job is left for auto-place. An unassigned job is not inherited. An appointment with no
+  // employee does not push an assigned job into the pool. Yellow appointments stay at their time. A writer drag sticks.
   const appointed = new Map<string, { order: BoardRepairOrder; kind: JobKind }[]>();
   for (const item of live) { const ro = parentOf(item.order); if (tekByRo.has(ro)) appointed.set(ro, [...(appointed.get(ro) ?? []), item]); }
   // v1.6.9: an RO with appointments for several techs that day: each tech's merged block goes on that tech's appointment.
@@ -759,10 +793,12 @@ export function schedule(
     const sameDay = (options.tekSchedule ?? []).filter((item) => item.ro === ro && item.date === first.date);
     const byAppt = new Map<TekAppointment, { order: BoardRepairOrder; kind: JobKind }[]>();
     for (const item of items) {
+      if (item.order.tekUnassigned) continue;
       const assigned = (item.order.assignedInitials || []).find((initials) => techSet.has(initials));
-      const own = sameDay.length > 1 && assigned ? sameDay.find((appt) => appt.tech === assigned) : undefined;
-      const appt = own ?? first;
-      byAppt.set(appt, [...(byAppt.get(appt) ?? []), item]);
+      if (!assigned) continue;
+      const own = sameDay.find((appt) => appt.tech === assigned);
+      if (!own?.tech || !techSet.has(own.tech)) continue;
+      byAppt.set(own, [...(byAppt.get(own) ?? []), item]);
     }
     for (const entry of byAppt) apptGroups.push(entry);
   }
@@ -775,9 +811,11 @@ export function schedule(
       const old = prior.get(base.ro);
       const extra = { apptKey: appt.key, apptInfo: appt.details || null } as Partial<BoardJob>;
       if (old?.pinned && old.placedBy === "writer" && old.apptKey === appt.key && !old.hidden) { // writer drag, appointment unchanged (v1.6.13: yellow too — Devin's move sticks)
+        const order = items[index].order;
+        const techMismatch = tekAgrees(order, base.assignedTech, old.tech) ? null : tekMismatch(order, base.assignedTech);
         if (old.startMinute < 0 || old.tech === UNASSIGNED) { result.push({ ...base, tech: old.tech, laneDate: old.laneDate, position: 0, startMinute: old.startMinute,
-          pinned: true, placedBy: "writer", inDiagBlock: false, ...extra }); placed.add(base.ro); }
-        else commit(base, old.tech, old.laneDate, old.startMinute, old.durationOverrideMinutes ?? base.durationMinutes, { pinned: true, placedBy: "writer", ...extra });
+          pinned: true, placedBy: "writer", inDiagBlock: false, techMismatch, ...extra }); placed.add(base.ro); }
+        else commit(base, old.tech, old.laneDate, old.startMinute, old.durationOverrideMinutes ?? base.durationMinutes, { pinned: true, placedBy: "writer", techMismatch, ...extra });
         return;
       }
       if (tech === UNASSIGNED || appt.startMinute < 0) {
@@ -791,13 +829,22 @@ export function schedule(
       cursor = clampStart(wallEnd(cursor, length));
     });
   }
-  // 0) v1.6.7 keepToday: today's placed blocks are the set schedule — same tech, time and length; status/label refresh.
+  // 0) keepToday freezes today's block only when it already matches Tekmetric, or a writer pinned it (flagged if it doesn't).
+  // Waiting-on-parts is never frozen on a tech. A changed tech or a newly unassigned job is left for auto-place / the pool.
   if (options.keepToday) {
     for (const { order, kind } of live) {
       const old = prior.get(order.roNumber);
       if (placed.has(order.roNumber) || !old || old.hidden || old.custom || old.laneDate !== today || !techSet.has(old.tech) || old.startMinute < 0) continue;
       const base = build(order, kind);
-      commit(base, old.tech, today, old.startMinute, old.durationOverrideMinutes ?? base.durationMinutes, // v1.6.10: length follows labor
+      if (!tekAgrees(order, base.assignedTech, old.tech)) {
+        if (!isBlocked(order.label) && old.pinned && old.placedBy === "writer") {
+          commit(base, old.tech, today, old.startMinute, old.durationOverrideMinutes ?? base.durationMinutes, {
+            pinned: true, placedBy: "writer", carriedOver: Boolean(old.carriedOver), techMismatch: tekMismatch(order, base.assignedTech),
+          });
+        }
+        continue;
+      }
+      commit(base, old.tech, today, old.startMinute, old.durationOverrideMinutes ?? base.durationMinutes,
         { pinned: old.pinned, placedBy: old.placedBy, carriedOver: Boolean(old.carriedOver), autoPlaced: Boolean(old.autoPlaced && old.placedBy === "auto") });
     }
   }
@@ -819,16 +866,22 @@ export function schedule(
   }
   const isCarry = (ro: string) => {
     const old = prior.get(ro);
-    return Boolean(old && old.tech !== UNASSIGNED && techSet.has(old.tech) && (old.laneDate < today || (old.carriedOver && old.laneDate === today)));
+    if (!old || old.tech === UNASSIGNED || !techSet.has(old.tech)) return false;
+    if (!(old.laneDate < today || (old.carriedOver && old.laneDate === today))) return false;
+    const item = live.find((entry) => entry.order.roNumber === ro);
+    if (item && !tekAgrees(item.order, build(item.order, item.kind).assignedTech, old.tech) && !(old.pinned && old.placedBy === "writer")) return false;
+    return true;
   };
-  // Carry-over: same tech, first in line, remaining = hours × (1 − % complete).
+  // Carry-over: same tech, first in line, remaining = hours × (1 − % complete). A writer pin that no longer matches Tekmetric stays and is flagged.
   const carryPlace = (order: BoardRepairOrder, kind: JobKind) => {
     const old = prior.get(order.roNumber)!;
     const base = build(order, kind);
     const job = base; // v1.6.10: build() already takes % complete off
-    for (const day of days) if (tryPlace(job, old.tech, day, day === today ? 0 : slot(old.tech, day).cursor, { carriedOver: true })) return;
+    const agrees = tekAgrees(order, job.assignedTech, old.tech);
+    const extra: Partial<BoardJob> = agrees ? { carriedOver: true } : { carriedOver: true, techMismatch: tekMismatch(order, job.assignedTech), pinned: true, placedBy: "writer" };
+    for (const day of days) if (tryPlace(job, old.tech, day, day === today ? 0 : slot(old.tech, day).cursor, extra)) return;
     result.push({ ...job, tech: old.tech, laneDate: today, position: 0, startMinute: kind === "diag" ? 0 : DIAG_END,
-      pinned: false, placedBy: "auto", inDiagBlock: kind === "diag", carriedOver: true });
+      pinned: !agrees, placedBy: agrees ? "auto" : "writer", inDiagBlock: kind === "diag", ...extra });
     placed.add(order.roNumber);
   };
   const remaining = () => live.filter((item) => !placed.has(item.order.roNumber));

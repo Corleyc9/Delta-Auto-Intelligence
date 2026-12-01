@@ -7,8 +7,8 @@ import { PERSONAL_TECH_SESSION_SECONDS, TECH_SESSION_SECONDS, createTechCookie, 
 
 const src = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
-test("build is v1.6.30", () => {
-  assert.equal(APP_VERSION, "v1.6.30");
+test("build is v1.6.30 or newer", () => {
+  assert.match(APP_VERSION, /^v1\.6\.(30|[3-9]\d)$/);
 });
 
 test("a personal tech session lasts 30 days and slides; the shared shop login stays shorter", async () => {
