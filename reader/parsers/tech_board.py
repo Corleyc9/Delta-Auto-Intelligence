@@ -36,6 +36,16 @@ def parse_tech_board(payload: dict) -> dict[str, list[dict]]:
                 if entry and entry["technician"]:
                     continue  # already placed in a tech lane
                 logged = job.get("loggedTime")
+                lines = []
+                for row in job.get("laborData") or []:
+                    if not isinstance(row, dict):
+                        continue
+                    name = str(row.get("name") or row.get("description") or "").strip()
+                    hours = float(row.get("hours") or 0)
+                    if name:
+                        lines.append({"name": name[:80], "hours": hours})
+                concern = str(job.get("customerConcern") or job.get("concern") or job.get("complaint") or ro.get("customerConcern") or ro.get("concern") or "").strip()
+                parts = str(job.get("partsStatus") or card.get("partsStatus") or "").strip()
                 jobs[number][job_id] = {
                     "jobId": job_id,
                     "name": str(job.get("name") or "")[:80],
@@ -46,6 +56,9 @@ def parse_tech_board(payload: dict) -> dict[str, list[dict]]:
                     "loggedSeconds": int(logged) if isinstance(logged, (int, float)) else None,
                     # Tekmetric's Tech Board lists approved (authorized) jobs only.
                     "authorized": True,
+                    "concern": concern[:500],
+                    "partsStatus": parts[:200],
+                    "laborLines": lines[:12],
                 }
     result: dict[str, list[dict]] = {}
     for number, by_id in jobs.items():

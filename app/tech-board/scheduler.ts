@@ -1,6 +1,6 @@
 // Tech Board Phase 1 — pure auto-scheduler (no Cloudflare imports, unit-testable).
 // Read-only with respect to Tekmetric: this only plans work from job-board snapshots.
-import { eligibleTechs, jobCategory } from "./skills.ts";
+import { mergeJobDetails, packJobDetail, parseJobDetail } from "./job-detail.ts";
 
 export type BoardRepairOrder = {
   roNumber: string;
@@ -29,11 +29,15 @@ export type BoardRepairOrder = {
   diagCompleted?: boolean;
   /** v1.6.9: Tekmetric job ids merged into this one block (same RO, same tech). */
   mergedJobIds?: string[];
+  /** Packed concern / parts / labor lines for this schedulable unit. */
+  jobDetail?: string | null;
 };
 
 export type RoJob = { jobId: string; name: string; techInitials?: string | null; hours: number; order: number; completed?: boolean; technician?: string | null; loggedSeconds?: number | null;
   /** Tekmetric job authorized/approved (reader: on Tekmetric's Tech Board, which lists approved jobs only). */
-  approved?: boolean };
+  approved?: boolean;
+  /** Packed concern / parts / labor lines, when the reader sent them. */
+  detail?: string | null; };
 
 /** Board key for one job of an RO. ROs with 0–1 jobs keep the plain RO number as their key. */
 export const jobKey = (ro: string, jobId: string) => `${ro}-J${jobId}`;
@@ -69,14 +73,14 @@ export function expandJobs(orders: BoardRepairOrder[], approvedOnly = false): Bo
     const doneDiags = order.section === "completed" ? [] : all.filter((job) => job.completed && /diag/i.test(job.name)).map((job) => ({
       ...order, roNumber: jobKey(order.roNumber, job.jobId), parentRo: order.roNumber, jobName: job.name, jobOrder: job.order,
       soldHours: job.hours, loggedSeconds: job.loggedSeconds ?? null, knownLaborHours: 0, assignedInitials: jobTechs(job, order),
-      tekUnassigned: !job.techInitials && !job.technician, diagJob: true, diagCompleted: true }));
+      tekUnassigned: !job.techInitials && !job.technician, diagJob: true, diagCompleted: true, jobDetail: job.detail ?? null }));
     // Tekmetric shows every job on the RO as Completed: the ticket is fully done, so it drops off the board (incl. Front office).
     if (all.length > 0 && jobs.length === 0) return [];
     if (jobs.length <= 1) {
       const job = jobs[0];
       return [...doneDiags, { ...order, parentRo: order.roNumber, jobName: job?.name, jobOrder: job?.order ?? 0, loggedSeconds: job?.loggedSeconds ?? null,
         soldHours: job && job.hours > 0 ? job.hours : order.soldHours,
-        assignedInitials: jobTechs(job, order), tekUnassigned: Boolean(job && !job.techInitials && !job.technician), diagJob: diagFlag(job) }];
+        assignedInitials: jobTechs(job, order), tekUnassigned: Boolean(job && !job.techInitials && !job.technician), diagJob: diagFlag(job), jobDetail: job?.detail ?? null }];
     }
     // v1.6.9: jobs on the same RO for the same tech (and same diag/repair kind) are ONE block: hours summed, names listed.
     // The block keeps the first job's key so existing drags/percent stay with it.
@@ -88,7 +92,8 @@ export function expandJobs(orders: BoardRepairOrder[], approvedOnly = false): Bo
       return { ...order, roNumber: jobKey(order.roNumber, job.jobId), parentRo: order.roNumber,
         jobName: group.map((item) => item.name).join(" + "), mergedJobIds: group.map((item) => item.jobId),
         jobOrder: job.order, soldHours: hours, loggedSeconds: logged, knownLaborHours: 0,
-        assignedInitials: jobTechs(job, order), tekUnassigned: !job.techInitials && !job.technician, diagJob: diagFlag(job) }; })];
+        assignedInitials: jobTechs(job, order), tekUnassigned: !job.techInitials && !job.technician, diagJob: diagFlag(job),
+        jobDetail: packJobDetail(mergeJobDetails(group.map((item) => parseJobDetail(item.detail)))) }; })];
   });
 }
 
@@ -224,6 +229,8 @@ export type BoardJob = {
   jobOrder: number;                 // Tekmetric job order on the RO
   carriedOver: boolean;             // not finished on an earlier day; carried with its remaining time
   loggedSeconds: number | null;     // tech clock time Tekmetric shows on the job (reader, WIP tab)
+  /** v1.6.28: concern, parts status, and labor lines from the reader. Read-only JSON. */
+  jobDetail?: string | null;
   /** v1.6.13: Tekmetric appointment detail (JSON label → text) shown on the card and in the ticket drawer. */
   apptInfo?: string | null;
   apptKey?: string | null;          // v1.6.8: Tekmetric appointment this block mirrors (id|updated|start|end|tech)
@@ -460,6 +467,7 @@ export function schedule(
       linkedRo: order.parentRo ?? order.roNumber, carriedOver: false,
       roNumber: order.parentRo ?? order.roNumber, jobName: order.jobName ?? "", jobOrder: order.jobOrder ?? 0,
       loggedSeconds: order.loggedSeconds ?? null,
+      jobDetail: order.jobDetail ?? null,
     };
   };
   // Same car = same RO: busy spans per RO/day so no two of its blocks overlap (any tech), and the
@@ -681,22 +689,20 @@ export function schedule(
     if (appt && appt.date > today) return false;
     return !old || (!old.pinned && (old.tech === UNASSIGNED || Boolean(old.needsPlacing) || Boolean(old.autoPlaced)));
   };
-  const autoPlaceJob = (order: BoardRepairOrder, base: Base, old: ExistingRow | undefined) => {
-    const category = jobCategory(order.jobName || "", order.label || "", base.status === "diag");
-    const chart = eligibleTechs(category, activeTechs);
-    const choices = base.assignedTech ? [base.assignedTech]
-      : [...chart].sort((a, b) => chart.indexOf(a) - chart.indexOf(b) || openMinutes(b, today) - openMinutes(a, today));
+  // v1.6.28: auto-place only onto the tech Tekmetric assigned. Unassigned jobs stay in the pool for a writer.
+  const autoPlaceJob = (order: BoardRepairOrder, base: Base, _old: ExistingRow | undefined) => {
+    const assigned = base.assignedTech;
+    const park = (why: string) => {
+      result.push({ ...base, tech: UNASSIGNED, laneDate: today, position: 0, startMinute: 0, pinned: false, placedBy: "auto", inDiagBlock: false, needsPlacing: why });
+      placed.add(order.roNumber);
+    };
+    if (!assigned) { park("Tekmetric has not assigned a tech"); return; }
     const seq = roNext(base.roNumber, base.jobOrder);
-    if (choices.length && !(seq && seq.day > today)) {
+    if (!(seq && seq.day > today)) {
       const after = seq && seq.day === today ? seq.end : 0;
-      // An auto block that was already on a tech today keeps that tech first (no hopping between syncs).
-      const ordered = old?.autoPlaced && old.laneDate === today && choices.includes(old.tech) ? [old.tech, ...choices.filter((t) => t !== old.tech)] : choices;
-      for (const tech of ordered) if (tryPlace(base, tech, today, Math.max(slot(tech, today).cursor, after), { autoPlaced: true, needsPlacing: null }, after <= slot(tech, today).cursor)) return;
+      if (tryPlace(base, assigned, today, Math.max(slot(assigned, today).cursor, after), { autoPlaced: true, needsPlacing: null }, after <= slot(assigned, today).cursor)) return;
     }
-    const why = !choices.length ? (category === "hybrid" ? "Hybrid/EV — Devin only, not on the board" : `No tech on the skill chart for ${category} work`)
-      : base.assignedTech ? `${base.assignedTech}'s day is full` : `No open slot today for ${category} work`;
-    result.push({ ...base, tech: UNASSIGNED, laneDate: today, position: 0, startMinute: 0, pinned: false, placedBy: "auto", inDiagBlock: false, needsPlacing: why });
-    placed.add(order.roNumber);
+    park(`${assigned}'s day is full`);
   };
   /** Writer drag = a preference (tech, day, order), never a lock: try there first, then reflow like any job. */
   const place = (order: BoardRepairOrder, kind: JobKind) => {

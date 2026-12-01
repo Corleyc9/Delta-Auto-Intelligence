@@ -9,6 +9,7 @@ import type { Suggestion } from "./suggestions";
 import type { ScheduleRequest } from "./schedule-requests";
 import { searchRos, vinsMatch } from "./ro-search";
 import { ApptDetails, apptSummary } from "./ApptDetails";
+import { JobFacts } from "./JobFacts";
 import { CheckinEditor, ScanModules } from "./DtcBox";
 import { ScanPhotos } from "./ScanPhotos";
 import { SCAN_REQUEST_POLL_MS, boardScanRequest, boardScanStatusText, scanRequestActive, type RoScanView, type ScanModule, type ScanPhotoView, type ScanRequestView } from "./bayscan";
@@ -21,7 +22,7 @@ type Job = {
   ro: string; vehicle: string; customer: string; label: string; detailUrl: string; tech: string; assignedTech: string | null;
   laborGuideHours: number; techEstimateHours: number | null; laneDate: string; position: number; startMinute: number;
   durationMinutes: number; pinned: boolean; placedBy: "auto" | "writer"; status: "preset" | "diag" | "part-arrived" | "ready" | "custom" | "waiting" | "front-office"; inDiagBlock: boolean;
-  title?: string; note?: string; custom?: boolean; linkedRo?: string | null; carriedOver?: boolean; roNumber?: string; jobName?: string; jobOrder?: number; durationOverrideMinutes?: number | null; loggedSeconds?: number | null; apptKey?: string | null; apptInfo?: string | null; autoPlaced?: boolean; needsPlacing?: string | null;
+  title?: string; note?: string; custom?: boolean; linkedRo?: string | null; carriedOver?: boolean; roNumber?: string; jobName?: string; jobOrder?: number; durationOverrideMinutes?: number | null; loggedSeconds?: number | null; apptKey?: string | null; apptInfo?: string | null; autoPlaced?: boolean; needsPlacing?: string | null; jobDetail?: string | null;
 };
 export type SyncedRo = { ro: string; customer: string; vehicle: string; label: string; hours: number; detailUrl: string; vin?: string; section?: string; status?: string };
 export type { RoScanView };
@@ -74,7 +75,7 @@ function RequestedJobRow({ job }: { job: Job }) {
 }
 
 const PX = 1.4; // px per minute, vertical
-const ISSUES = ["Need parts", "Wrong part", "Need help", "Waiting approval", "Found more work", "Done", "Diag Done"];
+const ISSUES = ["Need parts", "Wrong part", "Need help", "Waiting approval", "Found more work", "Found an issue, attempting to fix", "Done", "Diag Done"];
 
 function clock(dayStart: number, minute: number) {
   const total = dayStart + minute;
@@ -174,6 +175,7 @@ function TicketDrawer({ job, latest, onClose, onSave, readOnly, techs, days, day
           <p className="panel-kicker">{job.custom ? "CUSTOM BLOCK" : `RO#${job.roNumber || job.ro}`} · VIEW ONLY</p>
           <h2>{job.custom ? (job.title || "Custom block") : (job.vehicle || "Vehicle not read")}</h2>
           <ApptDetails info={job.apptInfo} />
+          <JobFacts detail={job.jobDetail} />
           {!job.custom && <dl className="tb-facts">
             <div><dt>Customer</dt><dd>{job.customer || "—"}</dd></div>
             <div><dt>Label</dt><dd>{job.label || "Unlabeled"}</dd></div>
@@ -191,6 +193,7 @@ function TicketDrawer({ job, latest, onClose, onSave, readOnly, techs, days, day
         <p className="panel-kicker">{job.custom ? (job.linkedRo ? `CUSTOM BLOCK · RO#${job.linkedRo}` : "CUSTOM BLOCK") : `RO#${job.roNumber || job.ro}${job.jobName ? ` · ${job.jobName.toUpperCase()}` : ""}`}{job.carriedOver ? " · CARRIED OVER" : ""}</p>
         <h2>{job.custom ? (job.title || "Custom block") : (job.vehicle || "Vehicle not read")}</h2>
         <ApptDetails info={job.apptInfo} />
+        <JobFacts detail={job.jobDetail} />
         {!job.custom && <>
           <dl className="tb-facts">
             <div><dt>Customer</dt><dd>{job.customer || "—"}</dd></div>
@@ -270,6 +273,15 @@ function PinsPanel({ board, onSave, readOnly }: { board: Board; onSave: Act; rea
   const set = new Set(board.pinsSet ?? []);
   return (
     <div className="tb-requests-col">
+      <div className="tb-requests-head"><h3>Shop schedule</h3></div>
+      <p className="tb-empty">Username tech. One PIN for the whole shop. Read-only schedule. Stored hashed.</p>
+      <ul className="tb-list"><li>
+        <i style={{ background: set.has("tech") ? BOARD_COLORS.ready : "#6b7280" }} />
+        <div><strong>Shop schedule</strong><span>{set.has("tech") ? "PIN set" : "No PIN yet"}</span></div>
+        <input className="tb-pin-input" inputMode="numeric" type="password" autoComplete="new-password" maxLength={8} placeholder="New PIN" aria-label="New shop schedule PIN"
+          value={pins.tech ?? ""} onChange={(event) => setPins({ ...pins, tech: event.target.value.replace(/\D/g, "") })} />
+        <button disabled={readOnly || !/^\d{4,8}$/.test(pins.tech ?? "")} onClick={async () => { await onSave({ action: "shop-pin-set", pin: pins.tech }); setPins({ ...pins, tech: "" }); }}>Set</button>
+      </li></ul>
       <div className="tb-requests-head"><h3>Tech PINs for /tech</h3></div>
       <p className="tb-empty">Each tech signs in at /tech with their own 4–8 digit PIN. PINs are stored hashed.</p>
       <ul className="tb-list">{board.techs.filter((tech) => tech.active).map((tech) => (
@@ -609,6 +621,7 @@ export default function TechBoardPanel({ initial, initialOpenRo, mode = "writer"
                       <span className="tb-card-ro"><span className="tb-card-title">{job.custom ? jobTitle(job) : roTitle(job.customer, job.roNumber || job.ro)}</span>{job.carriedOver && <span className="tb-carried" title="Not finished yesterday; remaining time carried over">Carried over</span>}{(() => { const ix = identifixByRo.get(checkinRo(job)); return ix && ix.status !== "done" ? <span className="tb-carried tb-identifix-chip" title="Identifix lookup (assistant)">{requestStatusText(ix)}</span> : ix ? <span className="tb-carried tb-identifix-chip">Identifix ✓</span> : null; })()}{job.autoPlaced && job.placedBy === "auto" && <span className="tb-carried tb-auto" title="The board placed this approved job by itself (posted to Teams)">Auto-placed</span>}{job.tech !== board.unassigned && job.startMinute >= 0 && wallEnd(job.startMinute, job.durationMinutes) > dayWallLimit(480) && <span className="tb-carried tb-overflow" title="Runs past 5 PM — move or shorten something">Past 5 PM</span>}{(job.status === "preset" || isLockedJob(job)) && <span className="tb-carried tb-preset">{isLockedJob(job) ? "🔒 Customer coming" : "Pre-Set"}</span>}{job.custom && roInfo(job).chip && <span className="tb-carried" style={{ background: "rgba(255,255,255,.08)", color: roInfo(job).color }}>{roInfo(job).chip}</span>}{job.status === "waiting" && <span className="tb-carried" style={{ background: "rgba(255,255,255,.08)", color: cardColor(job) }}>{job.label.trim()}</span>}</span>
                       {apptSummary(job.apptInfo) && <span className="tb-card-appt" title={apptSummary(job.apptInfo)}>📋 {apptSummary(job.apptInfo)}</span>}
                       <span className="tb-card-vehicle">{job.custom ? [job.linkedRo ? job.title || job.vehicle : "", job.note].filter(Boolean).join(" · ") : job.vehicle}{(job.custom ? (job.note || job.linkedRo) : job.vehicle) ? " · " : ""}<span className="tb-card-hours">{hoursText(duration)}{pct !== null && !job.custom ? ` · ${pct}%` : ""}</span>{!unassigned && <span className="tb-card-time"> · {clock(dayStart, span.start)}–{clock(dayStart, span.end)}</span>}{job.loggedSeconds ? <span className="tb-card-logged"> · logged {(job.loggedSeconds / 3600).toFixed(1)}h</span> : null}{stalled && <span className="tb-carried tb-stalled">Running long</span>}</span>
+                      {job.jobDetail ? <JobFacts detail={job.jobDetail} /> : null}
                       {!job.custom && (!techView || (job.tech === viewerInitials && (isLockedJob(job) || (job.status !== "front-office" && job.startMinute > -120)))) && <span className="tb-quick"
                         onPointerDown={(event) => {
                           // Quick buttons must never start a card drag: disable dragging until the pointer is released anywhere.

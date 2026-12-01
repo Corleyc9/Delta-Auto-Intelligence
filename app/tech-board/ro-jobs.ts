@@ -1,6 +1,7 @@
 // Job-level data (tech + labor hours per Tekmetric job). Pure, unit-testable.
 // Sources, read-only: (1) `jobs` sent by the reader with each job-board RO, (2) Tekmetric webhook payloads
 // (repair-order objects carry jobs[] with name, technicianId/technician, laborHours and labor[].hours).
+import { packJobDetail, readJobDetail } from "./job-detail.ts";
 import type { RoJob } from "./scheduler";
 
 type Tech = { initials: string; name: string };
@@ -57,6 +58,7 @@ export function normalizeJobs(raw: unknown, techs: Tech[], employees: Record<str
         // Approved: Tekmetric authorized=true, or reader jobs from Tekmetric's Tech Board (approved jobs only).
         approved: job.authorized === true || job.approved === true,
         loggedSeconds: job.loggedSeconds === null || job.loggedSeconds === undefined || !Number.isFinite(Number(job.loggedSeconds)) ? null : Number(job.loggedSeconds),
+        detail: packJobDetail(readJobDetail(job)),
       };
     });
 }

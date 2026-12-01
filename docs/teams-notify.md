@@ -40,9 +40,11 @@ Body (Adaptive Card for the Workflow template):
 - Reader events only for real transitions: a job turning **Completed**, or a reassignment between two different **known** techs.
   An employee id resolving to a name (`#72853` → `Mike Cook`), a first-ever sighting, a tech appearing/disappearing, case changes
   and reopens never post. An id never overwrites a known name in the saved job status.
-- Board events: the status buttons (Need parts, Wrong part, Need help, Waiting approval, Found more work, Diag Done, Done), comments,
+- Board events: the status buttons (Need parts, Wrong part, Need help, Waiting approval, Found more work, Found an issue attempting to fix, Diag Done, Done), comments,
   and % *changes* (the same % again doesn't post).
 - Events older than **10 minutes** are never posted, instantly or through the poll feed; they are marked posted silently.
+- No cards at all on Saturday or Sunday (Central). Auto-placed and Needs placing are not cards.
+- One morning digest card goes out about 7:30 AM Central, Monday–Friday, to the same workflow: today's jobs by tech, plus Needs placing / Unassigned.
 
 ## v1.6.4 — diagnosing a failed post
 

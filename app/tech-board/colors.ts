@@ -27,6 +27,7 @@ export const BOARD_COLORS = {
 export const STATUS_COLORS: Record<string, string> = {
   "Waiting approval": TEK_APPOINTMENT_COLORS.waiting4Approval,
   "Need parts": TEK_APPOINTMENT_COLORS.waitingOnParts,
+  "Found an issue, attempting to fix": TEK_APPOINTMENT_COLORS.highPriority,
   "Wrong part": TEK_APPOINTMENT_COLORS.waitingOnParts,
   "Done": TEK_APPOINTMENT_COLORS.workCompleted,
 };

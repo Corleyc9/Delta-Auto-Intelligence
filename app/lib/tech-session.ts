@@ -38,6 +38,25 @@ export function techWriteAllowed(action: unknown, role: "personal" | "shared" = 
   return name === "update" || name === "suggest";
 }
 
+/**
+ * Shop login check. An env PIN wins when it matches. Otherwise a salted hash stored by a writer matches.
+ * Returns which source matched, or null. Never returns the PIN.
+ */
+export async function sharedPinMatches(pin: string, row: { salt?: string; pin_hash?: string; iterations?: number } | null, envPin: string) {
+  if (envPin && validPin(pin) && timingSafeEqual(pin, envPin)) return "env" as const;
+  const hash = String(row?.pin_hash || "");
+  const salt = String(row?.salt || "");
+  if (!validPin(pin) || !hash || hash === "env" || !salt || salt === "env") return null;
+  const digest = await hashPin(pin, salt, Number(row?.iterations) || PIN_ITERATIONS);
+  return timingSafeEqual(digest, hash) ? "stored" as const : null;
+}
+
+export function storedShopPin(row: { salt?: string; pin_hash?: string } | null) {
+  const hash = String(row?.pin_hash || "");
+  const salt = String(row?.salt || "");
+  return Boolean(hash && hash !== "env" && salt && salt !== "env");
+}
+
 /** Changes when TECH_SCHEDULE_PIN changes, so old shop sessions stop working. Not the PIN itself. */
 export async function sharedTechVersion(pin: string) {
   const key = await crypto.subtle.importKey("raw", enc.encode(`tech-schedule:${pin}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);

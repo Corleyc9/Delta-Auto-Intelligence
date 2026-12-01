@@ -1,7 +1,7 @@
 import { normalizeDtcs } from "@/app/tech-board/dtc";
 import { blockRo, boardStart, isLockedJob, ripple, resizePush, snapSameRo, LUNCH_END, LUNCH_START, UNASSIGNED, chicagoDate, clampStart, dayWallLimit, shopDays, wallEnd } from "@/app/tech-board/scheduler";
 import { loadCheckins, saveCheckin, initializeTechBoard, loadJobs, loadLatestUpdates, loadPoolRequests, loadSyncedRos, loadTechs, loadTimeOff, pinStatus, recomputeTechBoard, techBoardDb } from "@/app/tech-board/store";
-import { hashPin, newSalt, PIN_ITERATIONS, validPin } from "@/app/lib/tech-session";
+import { SHARED_TECH_USERNAME, hashPin, newSalt, PIN_ITERATIONS, validPin } from "@/app/lib/tech-session";
 import { APP_VERSION } from "@/app/lib/version";
 import { newSuggestion, suggestionUpdate } from "@/app/tech-board/suggestions";
 import { newScheduleRequest, scheduleRequestAck } from "@/app/tech-board/schedule-requests";
@@ -76,11 +76,11 @@ const isDate = (value: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ""
 const minutes = (value: unknown, max = 24 * 60) => Math.max(0, Math.min(max, Math.round((Number(value) || 0) / 15) * 15));
 const text = (value: unknown, max = 500) => String(value ?? "").slice(0, max);
 
-const UPDATE_KINDS = ["note", "Need parts", "Wrong part", "Need help", "Waiting approval", "Found more work", "Done", "Diag Done"];
+const UPDATE_KINDS = ["note", "Need parts", "Wrong part", "Need help", "Waiting approval", "Found more work", "Found an issue, attempting to fix", "Done", "Diag Done"];
 
 export type BoardDb = Awaited<ReturnType<typeof techBoardDb>>;
 export const MUTATING_ACTIONS = ["move", "unpin", "update", "resize", "edit", "delete", "add-custom", "timeoff-save", "timeoff-delete",
-  "pool-request", "pool-decide", "suggest-add", "suggest-update", "schedule-request-add", "schedule-request-ack", "pin-set", "pin-clear", "recompute", "set-start-date", "dedupe-front-office", "remove-mirror-blocks", "add-ro", "checkin-set", "identifix-request", "ro-vin-set", "bayscan-attach", "bayscan-dismiss", "bayscan-scan-request"];
+  "pool-request", "pool-decide", "suggest-add", "suggest-update", "schedule-request-add", "schedule-request-ack", "pin-set", "pin-clear", "shop-pin-set", "recompute", "set-start-date", "dedupe-front-office", "remove-mirror-blocks", "add-ro", "checkin-set", "identifix-request", "ro-vin-set", "bayscan-attach", "bayscan-dismiss", "bayscan-scan-request"];
 
 /** Log a board change (never includes PINs). */
 async function logChange(db: BoardDb, source: string, actor: string, body: Record<string, unknown>, now: string) {
@@ -310,6 +310,15 @@ async function runBoardAction(db: BoardDb, body: Record<string, unknown> & { act
     const row = await db.prepare(`SELECT text, submitter, source FROM board_suggestions WHERE id = ?`).bind(value.id).first<Record<string, unknown>>();
     if (row) await sendInstant(db, await recordSuggestionEvent(db as never, { change: "update", id: value.id, submitter: String(row.submitter || ""),
       source: String(row.source || "writer"), text: String(row.text || ""), status: value.status, reply: value.reply, now }).catch(() => null));
+    return Response.json(await boardPayload(db, typeof body.laneDate === "string" ? body.laneDate : null));
+  } else if (body.action === "shop-pin-set") {
+    // Writer sets the shared /tech username. Stored as a salted hash only. The value is not logged (logChange drops pin).
+    if (!validPin(body.pin)) return Response.json({ error: "PIN must be 4–8 digits" }, { status: 400 });
+    const salt = newSalt();
+    await db.prepare(`INSERT INTO tech_pins (initials, salt, pin_hash, iterations, failed_attempts, locked_until, updated_at)
+      VALUES (?, ?, ?, ?, 0, NULL, ?) ON CONFLICT(initials) DO UPDATE SET salt = excluded.salt, pin_hash = excluded.pin_hash,
+      iterations = excluded.iterations, failed_attempts = 0, locked_until = NULL, updated_at = excluded.updated_at`)
+      .bind(SHARED_TECH_USERNAME, salt, await hashPin(String(body.pin), salt), PIN_ITERATIONS, now).run();
     return Response.json(await boardPayload(db, typeof body.laneDate === "string" ? body.laneDate : null));
   } else if (body.action === "pin-set") {
     // Writers set a tech's /tech PIN. Stored as a salted PBKDF2 hash only; changing it signs out old tech sessions.
