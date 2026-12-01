@@ -13,7 +13,7 @@ const ro = (roNumber, jobs, tech = "Stacy Williams") => ({ roNumber, label: "Wor
 const appt = (id, roNum, tech, start, end, date = "2026-11-03") => ({ id, ro: roNum, tech, date, startMinute: start, endMinute: end, key: `${id}|u|${start}|${end}|${tech}` });
 
 test("appointments place the RO's approved jobs at Tekmetric's tech/start, stacked to its end; early rows; Unassigned → pool", () => {
-  const orders = [ro("38314", [["1", 1], ["2", 1.5]]), ro("38482", [["1", 1]]), ro("38530", [["1", 2]]), ro("38504", [["1", 3]])];
+  const orders = [ro("38314", [["1", 1], ["2", 1.5]], "Beau Corley"), ro("38482", [["1", 1]]), ro("38530", [["1", 2]], null), ro("38504", [["1", 3]], "Beau Corley")];
   const tek = [appt("a", "38314", "BC", 60, 210), appt("b", "38482", "SW", -120, -60), appt("c", "38530", null, -120, -60), appt("d", "38504", "BC", 210, 570)];
   const board = schedule(orders, [], techs, { ...opts, tekSchedule: tek, firstSeen: { "38314": "2026-07-01", "38482": "2026-07-01", "38530": "2026-07-01", "38504": "2026-07-01" } });
   const j = (key) => board.find((job) => job.ro === key);

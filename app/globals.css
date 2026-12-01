@@ -1284,6 +1284,7 @@ body {
 
 /* v1.6.16 */
 .tb-carried.tb-auto { background: rgba(120, 200, 120, .18); color: #9fdc9f; }
+.tb-carried.tb-mismatch { background: rgba(252, 183, 13, .22); color: #f5d48a; }
 .tb-carried.tb-overflow { background: rgba(232, 80, 60, .22); color: #ff9d8c; }
 
 /* v1.6.17: Identifix lookup requests + results */

@@ -11,14 +11,14 @@ const opts = { today: "2026-11-03", now: "2026-11-03T14:00:00.000Z", approvedOnl
 const ro = (roNumber, hours = 2, tech = "Stacy Williams", label = "Work Not Started") => ({ roNumber, label, section: "work-in-progress", vehicle: "Car", customer: "C",
   assignedInitials: [], ageDays: 1, soldHours: hours, jobs: normalizeJobs([{ jobId: "1", name: "Job", technician: tech, hours, authorized: true }], roster) });
 
-test("RO first seen before the start date is ignored unless already on the board (job row or RO-linked custom block)", () => {
+test("an RO in the current snapshot is scheduled even if first seen before the start date", () => {
   const firstSeen = { "100": "2026-10-20", "101": "2026-11-03", "102": "2026-10-01", "103": "2026-10-01" };
   const existing = [{ ro: "C-x", tech: "MC", laneDate: "2026-11-03", position: 0, startMinute: 120, pinned: true, placedBy: "writer", techEstimateHours: null, startedAt: null,
     custom: true, title: "RO#102 Smith · brakes", durationMinutes: 60, durationOverrideMinutes: 60 },
     { ro: "103", roNumber: "103", tech: "SW", laneDate: "2026-11-03", position: 0, startMinute: 300, pinned: false, placedBy: "auto", techEstimateHours: null, startedAt: null, durationMinutes: 60 }];
   const board = schedule([ro("100"), ro("101"), ro("102"), ro("103", 1)], existing, techs, { ...opts, firstSeen });
   const ros = new Set(board.filter((job) => !job.custom).map((job) => job.roNumber));
-  assert.ok(!ros.has("100"), "old dead ticket not added");
+  assert.ok(ros.has("100"), "v1.6.31: still on the Tech Board snapshot, so the start-date cutoff does not hide it");
   assert.ok(ros.has("101"), "new ticket added");
   assert.ok(ros.has("102"), "RO linked by a custom block title keeps updating");
   assert.ok(ros.has("103"), "RO already on the board keeps updating");
