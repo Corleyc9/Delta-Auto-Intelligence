@@ -1,5 +1,6 @@
 // v1.6.22: Bay Scan check-in photos. The Pi asks, the shop Mac claims and uploads a JPEG.
 // Photos ride the existing attach queue. This module never creates an RO and never approves, authorizes, sends, or pays.
+import { d1ErrorText } from "../../db/d1-errors.ts";
 import { normalizeVin } from "./bayscan.ts";
 import { photoFilename } from "./bayscan-report.ts";
 import { publishBayScanPhotoAttachment } from "./bayscan-jobs.ts";
@@ -214,7 +215,14 @@ export async function savePhotoUpload(db: Db, bucket: Bucket | null | undefined,
   const bytes = input.bytes;
   if (bytes.byteLength > PHOTO_MAX_BYTES) return Response.json({ error: "Photo is too large" }, { status: 413 });
   if (!jpeg(bytes)) return Response.json({ error: "Photo must be a JPEG" }, { status: 400 });
-  let photo = await insertPhotoRow(db, { scanId: live.scanId, requestId, seq, capturedAt: nowIso, now: nowIso }).catch(async () => getPhotoByRequestSeq(db, requestId, seq));
+  let photo;
+  try {
+    photo = await insertPhotoRow(db, { scanId: live.scanId, requestId, seq, capturedAt: nowIso, now: nowIso });
+  } catch (error) {
+    console.error("bayscan photo insert failed", error);
+    photo = await getPhotoByRequestSeq(db, requestId, seq);
+    if (!photo) return Response.json({ error: "Photo could not be saved", detail: d1ErrorText(error) }, { status: 500 });
+  }
   if (!photo) return Response.json({ error: "Photo could not be saved" }, { status: 500 });
   if (!photo.fileKey) {
     const scan = await getScan(db, photo.scanId);

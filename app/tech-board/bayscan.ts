@@ -71,6 +71,9 @@ export type ScanRequestView = {
   id: number; ro: string; roId: string | null; vin: string | null; status: ScanRequestStatus;
   reason: string; message: string; createdAt: string; codeCount: number | null; vinMismatch: boolean;
   matchedRo: string | null;
+  /** Tekmetric attach state of the matched scan: "" | "queued" | "attached" | "failed". */
+  tekStatus?: string;
+  tekError?: string;
 };
 export const scanRequestActive = (status: string) => status === "pending" || status === "claimed" || status === "scanning";
 
@@ -89,15 +92,16 @@ const FAILED_REASON: Record<string, string> = {
 };
 
 /** Shop wording beside the one Tech Board Bay Scan button. */
-export function boardScanStatusText(request: { status: string; ro?: string | null; matchedRo?: string | null; reason?: string; message?: string }) {
+export function boardScanStatusText(request: { status: string; ro?: string | null; matchedRo?: string | null; reason?: string; message?: string; tekStatus?: string; tekError?: string }) {
   if (request.status === "pending") return "Requested…";
   if (request.status === "claimed" || request.status === "scanning") return "Scanning…";
   if (request.status === "expired") return "Expired";
   if (request.status === "done") {
-    const saved = String(request.matchedRo || "").replace(/\D/g, "");
-    if (saved) return `Done — saved to RO ${saved}`;
-    const asked = String(request.ro || "").replace(/\D/g, "");
-    return asked ? `Done — saved to RO ${asked}` : "Done — no matching RO, sent to Unmatched";
+    const saved = String(request.matchedRo || request.ro || "").replace(/\D/g, "");
+    if (!saved) return "Done — no matching RO, sent to Unmatched";
+    if (request.tekStatus === "attached") return `Matched to RO ${saved}, attached to Tekmetric`;
+    if (request.tekStatus === "failed") return tekAttachLabel("failed", request.tekError || "");
+    return `Matched to RO ${saved}, queued for Tekmetric`;
   }
   if (request.status === "failed") return failedStatusText(request);
   return "";

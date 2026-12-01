@@ -26,6 +26,7 @@ export async function handleApi(name: string, fn: () => Promise<Response>): Prom
     if (error instanceof HttpError) {
       return Response.json({ error: error.message, detail: d1ErrorText(error.cause) }, { status: error.status });
     }
+    console.error(name, d1ErrorText(error));
     return jsonError(error, `${name} failed`);
   }
 }

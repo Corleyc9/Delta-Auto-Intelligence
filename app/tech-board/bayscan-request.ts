@@ -154,10 +154,29 @@ function reasonCode(value: unknown) {
   return String(value ?? "").trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
 }
 
+/** `id` or `requestId`. When both are sent they must be the same request. Extra live-status fields are ignored. */
+export function scanStatusRequestId(body: Record<string, unknown> | null): number | { error: string } {
+  if (!body) return { error: "id is required" };
+  const read = (value: unknown) => {
+    if (value === undefined || value === null || value === "") return null;
+    const id = typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value.trim()) : Number.NaN;
+    return Number.isInteger(id) && id >= 1 ? id : Number.NaN;
+  };
+  const id = read(body.id);
+  const requestId = read(body.requestId);
+  if (Number.isNaN(id) || Number.isNaN(requestId)) return { error: "id is required" };
+  if (id !== null && requestId !== null && id !== requestId) return { error: "id and requestId must match" };
+  const chosen = id ?? requestId;
+  if (chosen === null) return { error: "id is required" };
+  return chosen;
+}
+
 export async function postScanRequestStatus(db: Db, body: Record<string, unknown> | null, nowIso: string) {
-  const id = Number(body?.id);
+  const parsed = scanStatusRequestId(body);
+  if (typeof parsed !== "number") return Response.json({ error: parsed.error }, { status: 400 });
+  const id = parsed;
   const status = String(body?.status || "").trim().toLowerCase();
-  if (!body || !Number.isInteger(id) || id < 1) return Response.json({ error: "id is required" }, { status: 400 });
+  if (!body) return Response.json({ error: "id is required" }, { status: 400 });
   if (status !== "scanning" && status !== "failed" && status !== "done") return Response.json({ error: "status must be scanning, failed, or done" }, { status: 400 });
   const row = await getScanRequest(db, id);
   if (!row) return Response.json({ error: "Scan request was not found" }, { status: 404 });
@@ -192,14 +211,18 @@ export async function loadScanRequestViews(db: Db, nowIso: string): Promise<Scan
   const views: ScanRequestView[] = [];
   for (const row of newest.values()) {
     let codeCount: number | null = null;
+    let tekStatus = "";
+    let tekError = "";
     if (row.status === "done" && row.scanId) {
       const scan = await getScan(db, row.scanId);
       codeCount = scan ? scanCodes(scan.scan).length : null;
+      tekStatus = scan?.tekStatus || "";
+      tekError = scan?.tekError || "";
     }
     const status = (OPEN.includes(row.status) || row.status === "done" || row.status === "failed" || row.status === "expired" ? row.status : "expired") as ScanRequestStatus;
     views.push({
       id: row.id, ro: row.ro, roId: row.roId || null, vin: row.vin || null, status, reason: row.reason, message: row.message,
-      createdAt: row.createdAt, codeCount, vinMismatch: row.vinMismatch, matchedRo: row.matchedRo || null,
+      createdAt: row.createdAt, codeCount, vinMismatch: row.vinMismatch, matchedRo: row.matchedRo || null, tekStatus, tekError,
     });
   }
   return views;
