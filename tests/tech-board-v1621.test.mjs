@@ -106,7 +106,7 @@ test("report names common generic codes only, and the PDF is a real file", () =>
   const report = buildReport(scan, { scanId: 4, ro: "38307", customer: "Jim Smith", vehicle: "2012 GMC Sierra" });
   assert.equal(report.modules[0].codes[0].description, "Cylinder 1 Misfire Detected");
   assert.equal(report.modules[0].codes[1].description, "From the tool");
-  assert.equal(codeDescription("B1234"), "");
+  assert.equal(codeDescription("B1234"), "Manufacturer-specific code, no description on file");
   assert.equal(codeDescription("P0301", "Tool text"), "Tool text");
   assert.equal(report.when.includes("AM") || report.when.includes("PM"), true);
   assert.match(reportFilename("38307", scan.scannedAt), /^BayScan-RO38307-\d{8}-\d{4}\.pdf$/);

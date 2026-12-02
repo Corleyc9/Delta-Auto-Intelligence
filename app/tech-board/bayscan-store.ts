@@ -175,7 +175,7 @@ export async function loadRoScans(db: D1): Promise<Record<string, RoScanView>> {
   for (const row of rows.results) {
     const scan = row2scan(row);
     if (!scan.ro || out[scan.ro]) continue;
-    out[scan.ro] = { id: scan.id, tekStatus: scan.tekStatus, tekError: scan.tekError, modules: scan.scan.modules, readinessSummary: scan.scan.readinessSummary,
+    out[scan.ro] = { id: scan.id, tekStatus: scan.tekStatus, tekError: scan.tekError, vin: scan.vin, modules: scan.scan.modules, readinessSummary: scan.scan.readinessSummary,
       photos: index.byScan.get(scan.id) ?? [], photoRequest: index.flag.get(scan.id) ?? "" };
   }
   return out;

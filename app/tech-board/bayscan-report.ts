@@ -51,20 +51,21 @@ export function reportFilename(ro: string, scannedAt: string, ext: "pdf" | "html
   return `BayScan-RO${number}-${chicagoStamp(scannedAt)}.${ext}`;
 }
 
-function moduleView(module: ScanModule): ReportModule {
+function moduleView(module: ScanModule, context: { vin?: string; vehicle?: string }): ReportModule {
   return {
     name: module.name || "Module", addr: module.addr || "",
-    codes: module.codes.map((code) => ({ code: code.code, status: code.status || "stored", description: codeDescription(code.code, code.desc) })),
+    codes: module.codes.map((code) => ({ code: code.code, status: code.status || "stored", description: codeDescription(code.code, code.desc, context) })),
   };
 }
 
 export function buildReport(scan: BayScan, extra: { scanId?: number; ro?: string; customer?: string; vehicle?: string } = {}): BayScanReport {
+  const context = { vin: scan.vin, vehicle: extra.vehicle || "" };
   return {
     scanId: extra.scanId || 0, ro: extra.ro || "", customer: extra.customer || "", vehicle: extra.vehicle || "",
     vin: scan.vin, scannedAt: scan.scannedAt, when: chicagoWhen(scan.scannedAt), deviceId: scan.deviceId,
     mileage: scan.odometer === null || scan.odometer === undefined ? "" : `${scan.odometer.toLocaleString("en-US")} mi`,
     readiness: scan.readinessSummary || "", milOn: Boolean(scan.milOn),
-    modules: (scan.modules || []).map(moduleView),
+    modules: (scan.modules || []).map((module) => moduleView(module, context)),
   };
 }
 
