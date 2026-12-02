@@ -269,7 +269,7 @@ export async function saveMatchedBayScan(db: Db, scan: BayScan, match: OpenRo | 
   if (match) {
     const by = `Bay Scan ${scan.deviceId}`;
     await attachScan(db, scan, match, by, now);
-    if (!(await loadRoVins(db)).get(match.ro)) await setRoVin(db, match.ro, scan.vin, by, now);
+    if (validVin(scan.vin) && !(await loadRoVins(db)).get(match.ro)) await setRoVin(db, match.ro, scan.vin, by, now);
     await queueScanOutputs(db, scan, match, id, now, bucket);
   }
   return id;
@@ -314,7 +314,7 @@ export async function receiveRequestedScan(db: Db, scan: BayScan, requestId: num
   if (others.length) await setScanVinMismatch(db, id, others);
   const by = `Bay Scan ${scan.deviceId}`;
   await attachScan(db, scan, ro, by, ctx.now, true, vinMismatchNote(scan.vin, others));
-  if (!others.length && !(await loadRoVins(db)).get(request.ro)) await setRoVin(db, request.ro, scan.vin, by, ctx.now);
+  if (!others.length && validVin(scan.vin) && !(await loadRoVins(db)).get(request.ro)) await setRoVin(db, request.ro, scan.vin, by, ctx.now);
   await queueScanOutputs(db, scan, ro, id, ctx.now, ctx.bucket);
   await finishScanRequest(db, request.id, id, request.ro, others.length > 0, ctx.now);
   return Response.json({ ...scanReply(ro, id), matchedBy: "request", openRosWithoutVin: unknownVin, vinMismatch: others.length > 0, scanRequestId: request.id });

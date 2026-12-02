@@ -14,8 +14,8 @@ import { planScheduleWheel } from "../app/tech-board/scroll-chain.ts";
 const src = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const box = (scrollTop, clientHeight, scrollHeight, overflowY) => ({ scrollTop, clientHeight, scrollHeight, ...(overflowY ? { overflowY } : {}) });
 
-test("build is v1.6.38", () => {
-  assert.equal(APP_VERSION, "v1.6.38");
+test("build is v1.6.38 or later in this series", () => {
+  assert.match(APP_VERSION, /^v1\.6\.3[8-9]$/);
 });
 
 test("the schedule scrolls inside its box and does not trap the wheel at the edges", () => {

@@ -7,12 +7,12 @@ import SuggestionBox from "./SuggestionBox";
 import ScheduleRequestBox from "./ScheduleRequestBox";
 import type { Suggestion } from "./suggestions";
 import type { ScheduleRequest } from "./schedule-requests";
-import { searchRos, vinsMatch } from "./ro-search";
+import { roListRank, searchRos, vinsMatch } from "./ro-search";
 import { ApptDetails, apptSummary } from "./ApptDetails";
 import { JobFacts } from "./JobFacts";
 import { CheckinEditor, ScanModules } from "./DtcBox";
 import { ScanPhotos } from "./ScanPhotos";
-import { SCAN_REQUEST_POLL_MS, boardScanRequest, boardScanStatusText, scanRequestActive, type RoScanView, type ScanModule, type ScanPhotoView, type ScanRequestView } from "./bayscan";
+import { SCAN_REQUEST_POLL_MS, boardScanRequest, boardScanStatusText, scanRequestActive, unmatchedHeaderBadge, unmatchedVinLabel, validVin, type RoScanView, type ScanModule, type ScanPhotoView, type ScanRequestView } from "./bayscan";
 import { checkinRo, requestedJobLines, type Checkin } from "./dtc";
 import { latestByRo, requestStatusText, type IdentifixRequest } from "./identifix";
 import { closeBlockDrawer } from "./drawer";
@@ -43,6 +43,7 @@ type UnmatchedScan = { id: number; deviceId: string; vin: string; receivedAt: st
 /** v1.6.18: Bay Scan scans whose VIN matched 0 or 2+ open ROs — a writer picks the RO. */
 function UnmatchedScans({ board, onSave, readOnly }: { board: Board; onSave: Act; readOnly: boolean }) {
   const scans = board.unmatchedScans ?? [];
+  const openRos = (board.syncedRos ?? []).filter((item) => roListRank(item) < 2);
   const [pick, setPick] = useState<Record<number, string>>({});
   return (<>
     <div className="tb-requests-head" id="unmatched-scans"><h3>Unmatched scans</h3></div>
@@ -50,11 +51,12 @@ function UnmatchedScans({ board, onSave, readOnly }: { board: Board; onSave: Act
       : <ul className="tb-list tb-unmatched" data-testid="unmatched-scans">{scans.map((item) => {
         const modules = item.scan.modules ?? [];
         const codes = [...new Set(modules.flatMap((m) => m.codes.map((c) => c.code)))];
-        return (<li key={item.id}><i style={{ background: "#c0392b" }} /><div><strong>VIN {item.vin}</strong>
-          <span>{item.deviceId} · {new Date(item.receivedAt).toLocaleString("en-US", { timeZone: "America/Chicago" })} · {item.matchCount > 1 ? `${item.matchCount} open ROs have this VIN` : "no open RO has this VIN"} · {codes.length ? codes.join(" ") : "no codes"} · <a href={`/bayscan/report/${item.id}`}>Report</a></span>
+        const readable = validVin(item.vin);
+        return (<li key={item.id}><i style={{ background: "#c0392b" }} /><div><strong>{unmatchedVinLabel(item.vin)}</strong>
+          <span>{item.deviceId} · {new Date(item.receivedAt).toLocaleString("en-US", { timeZone: "America/Chicago" })} · {readable ? (item.matchCount > 1 ? `${item.matchCount} open ROs have this VIN` : "no open RO has this VIN") : "saved without a VIN"} · {codes.length ? codes.join(" ") : "no codes"} · <a href={`/bayscan/report/${item.id}`}>Report</a></span>
           <ScanPhotos photos={item.photos} pending={item.photoRequest === "pending" || item.photoRequest === "claimed"} />
           <ScanModules modules={modules} readiness={item.scan.readinessSummary} vin={item.vin} />
-          <RoPicker ros={board.syncedRos ?? []} vins={board.roVins} pinVin={item.vin} value={pick[item.id] ?? null} onPick={(ro) => setPick((prev) => ({ ...prev, [item.id]: ro?.ro ?? "" }))} /></div>
+          <RoPicker ros={openRos} vins={board.roVins} pinVin={readable ? item.vin : ""} value={pick[item.id] ?? null} onPick={(ro) => setPick((prev) => ({ ...prev, [item.id]: ro?.ro ?? "" }))} /></div>
           <button className="tb-approve" disabled={readOnly || !pick[item.id]} onClick={() => onSave({ action: "bayscan-attach", id: item.id, ro: pick[item.id] })}>Attach</button>
           <button disabled={readOnly} onClick={() => onSave({ action: "bayscan-dismiss", id: item.id })}>Dismiss</button></li>);
       })}</ul>}
@@ -537,6 +539,8 @@ export default function TechBoardPanel({ initial, initialOpenRo, mode = "writer"
     window.addEventListener("pointerup", up, { once: true });
   }
 
+  const unmatchedBadge = techView ? null : unmatchedHeaderBadge((board.unmatchedScans ?? []).length);
+
   return (
     <section className="job-control-page tech-board-page">
       <div className="page-heading">
@@ -549,6 +553,7 @@ export default function TechBoardPanel({ initial, initialOpenRo, mode = "writer"
           {!techView && <div className="tb-bayscan-bar" data-testid="bayscan-board">
             <button type="button" className="tb-bayscan-btn" data-testid="bayscan-board-button" disabled={Boolean(initial) || busy}
               onClick={() => void act({ action: "bayscan-scan-request" })}>Bay Scan</button>
+            {unmatchedBadge ? <a href={unmatchedBadge.href} className="tb-unmatched-badge" data-testid="unmatched-badge" data-count={unmatchedBadge.count}>{unmatchedBadge.label}</a> : null}
             {boardRequest ? <p className="tb-bayscan-status" data-testid="bayscan-board-status" data-status={boardRequest.status} role="status">{boardScanStatusText(boardRequest)}</p> : null}
           </div>}
           <div className="job-toolbar tb-toolbar">

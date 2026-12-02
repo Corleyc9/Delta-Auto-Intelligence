@@ -1,7 +1,7 @@
 // v1.6.21: keep trying unmatched Bay Scan scans against synced ROs, then queue the file attach.
 // Board D1 only. Does not create a Tekmetric repair order.
 import { attachScan } from "./bayscan-attach.ts";
-import { matchScanVin, type OpenRo } from "./bayscan.ts";
+import { matchScanVin, validVin, type OpenRo } from "./bayscan.ts";
 import { enqueueMatchedPhotoJobs, publishBayScanAttachment, publishBayScanPhotoAttachment } from "./bayscan-jobs.ts";
 import {
   claimScanForRo, getScan, loadRematchScans, loadRoVins, photosMissingJobs, releaseScanClaim, scansMissingJobs, setRoVin,
@@ -23,7 +23,7 @@ export async function commitScanAttach(db: Db, scanId: number, ro: OpenRo, by: s
     await releaseScanClaim(db, scan.id, now);
     throw error;
   }
-  if (!(await loadRoVins(db)).get(ro.ro)) await setRoVin(db, ro.ro, scan.vin, by, now);
+  if (validVin(scan.vin) && !(await loadRoVins(db)).get(ro.ro)) await setRoVin(db, ro.ro, scan.vin, by, now);
   try { await publishBayScanAttachment(db, { scanId: scan.id, scan: scan.scan, ro, now }, bucket); }
   catch (error) { console.error("bayscan report job failed", error); }
   try { await enqueueMatchedPhotoJobs(db, scan.id, ro, now); }
@@ -37,6 +37,7 @@ export async function rematchUnmatchedScans(db: Db, ros: OpenRo[], writerVins: M
   const scans = await loadRematchScans(db, cutoff);
   let attached = 0;
   for (const scan of scans) {
+    if (!validVin(scan.vin)) continue;
     const { matches } = matchScanVin(scan.vin, ros, writerVins);
     if (matches.length !== 1) continue;
     const by = `Bay Scan ${scan.deviceId}`;

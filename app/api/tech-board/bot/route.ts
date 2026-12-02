@@ -10,6 +10,7 @@ import { suggestionUpdate } from "@/app/tech-board/suggestions";
 import { sendInstant } from "@/app/tech-board/teams-notify";
 import { claimIdentifixRequest, finishIdentifixRequest, getIdentifixRequest, initializeTechBoard, loadIdentifixRequests, loadJobs, loadLatestUpdates, loadScheduleRequests, loadStartPings, loadSuggestions, loadTechs, recomputeTechBoard, saveStartPings, techBoardDb } from "@/app/tech-board/store";
 import { parseIdentifixResult } from "@/app/tech-board/identifix";
+import { botUnmatchedScans } from "@/app/tech-board/bayscan";
 
 const IDENTIFIX_BOT_ACTIONS = ["list-identifix-requests", "claim-identifix-request", "post-identifix-result", "fail-identifix-request"];
 
@@ -71,6 +72,7 @@ export async function GET(request: Request) {
     }),
     timeOff: board.timeOff.filter((off) => off.date === board.date),
     scheduleRequests: (await loadScheduleRequests(db, "open")).map(({ id, text, submitter, source, status, createdAt }) => ({ id, text, submitter, source, status, createdAt })),
+    unmatchedScans: botUnmatchedScans(board.unmatchedScans ?? []),
   });
 }
 
