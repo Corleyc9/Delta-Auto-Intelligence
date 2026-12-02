@@ -15,6 +15,7 @@ import { ScanPhotos } from "./ScanPhotos";
 import { SCAN_REQUEST_POLL_MS, boardScanRequest, boardScanStatusText, scanRequestActive, type RoScanView, type ScanModule, type ScanPhotoView, type ScanRequestView } from "./bayscan";
 import { checkinRo, requestedJobLines, type Checkin } from "./dtc";
 import { latestByRo, requestStatusText, type IdentifixRequest } from "./identifix";
+import { closeBlockDrawer } from "./drawer";
 import { DIAG_END, blockRo, LUNCH_END, LUNCH_START, cardSpan, clampStart, dayWallLimit, isLockedJob, isStalled, wallEnd } from "./scheduler";
 
 type Tech = { initials: string; name: string; dayMinutes: number; diagBlockMinutes: number; dayStartMinute: number; active: boolean };
@@ -152,9 +153,9 @@ function EditBlock({ job, techs, days, dayStart, limit, unassigned, onSave, read
   );
 }
 
-function TicketDrawer({ job, latest, onClose, onSave, readOnly, techs, days, dayStart, limit, unassigned, ros, checkin, identifix, vin = "", bayScan = null, detailsOnly = false }: {
+function TicketDrawer({ job, latest, onClose, onSave, readOnly, techs, days, dayStart, limit, unassigned, ros, checkin, identifix, vin = "", bayScan = null, detailsOnly = false, saveError = "" }: {
   checkin?: Checkin | null; identifix?: IdentifixRequest | null; vin?: string; bayScan?: RoScanView | null;
-  job: Job; latest?: Update; onClose: () => void; readOnly: boolean; onSave: Act; detailsOnly?: boolean;
+  job: Job; latest?: Update; onClose: () => void; readOnly: boolean; onSave: Act; detailsOnly?: boolean; saveError?: string;
   techs: Tech[]; days: string[]; dayStart: number; limit: number; unassigned: string; ros: SyncedRo[];
 }) {
   const [percent, setPercent] = useState(latest?.percentComplete?.toString() ?? "");
@@ -164,8 +165,8 @@ function TicketDrawer({ job, latest, onClose, onSave, readOnly, techs, days, day
   const [saved, setSaved] = useState("");
   async function save(issue?: string) {
     const chosen = issue ?? kind;
-    await onSave({ action: "update", ro: job.ro, kind: chosen ?? "note", percentComplete: percent === "" ? null : Number(percent), comment, techEstimateHours: estimate === "" ? null : Number(estimate) });
-    setSaved(`Saved${chosen ? ` · ${chosen}` : ""}`); setComment("");
+    const ok = await onSave({ action: "update", ro: job.ro, kind: chosen ?? "note", percentComplete: percent === "" ? null : Number(percent), comment, techEstimateHours: estimate === "" ? null : Number(estimate) });
+    if (ok) { setSaved(`Saved${chosen ? ` · ${chosen}` : ""}`); setComment(""); }
   }
   if (detailsOnly) {
     return (
@@ -192,6 +193,7 @@ function TicketDrawer({ job, latest, onClose, onSave, readOnly, techs, days, day
         <button className="modal-close" onClick={onClose} aria-label="Close">×</button>
         <p className="panel-kicker">{job.custom ? (job.linkedRo ? `CUSTOM BLOCK · RO#${job.linkedRo}` : "CUSTOM BLOCK") : `RO#${job.roNumber || job.ro}${job.jobName ? ` · ${job.jobName.toUpperCase()}` : ""}`}{job.carriedOver ? " · CARRIED OVER" : ""}</p>
         <h2>{job.custom ? (job.title || "Custom block") : (job.vehicle || "Vehicle not read")}</h2>
+        {saveError && <p className="tech-board-error" role="alert">{saveError}</p>}
         <ApptDetails info={job.apptInfo} />
         <JobFacts detail={job.jobDetail} />
         {!job.custom && <>
@@ -655,8 +657,8 @@ export default function TechBoardPanel({ initial, initialOpenRo, mode = "writer"
       {!techView && <div className="panel tb-requests tb-suggest-panel"><SuggestionBox mode="writer" suggestions={board.suggestions ?? []} busy={busy}
         onSubmit={(value) => act({ action: "suggest-add", ...value })} onUpdate={(value) => act({ action: "suggest-update", ...value })} /></div>}
       {techView ? <TechScheduleLists board={view} dayStart={dayStart} /> : <RequestsPanel board={view} dayStart={dayStart} limit={dayMinutes} onSave={act} readOnly={Boolean(initial)} />}
-      {openJob && <TicketDrawer key={openJob.ro} job={openJob} latest={latest(openJob.ro)} readOnly={Boolean(initial) || techView} detailsOnly={techView} onClose={() => setOpenRo(null)}
-        onSave={async (body) => { await act(body); if (body.action === "delete") setOpenRo(null); }}
+      {openJob && <TicketDrawer key={openJob.ro} job={openJob} latest={latest(openJob.ro)} readOnly={Boolean(initial) || techView} detailsOnly={techView} saveError={error} onClose={() => setOpenRo(null)}
+        onSave={async (body) => { const ok = await act(body); if (closeBlockDrawer(body.action, ok === true)) setOpenRo(null); return ok; }}
         techs={techs} days={board.days} dayStart={dayStart} limit={dayMinutes} unassigned={board.unassigned} ros={board.syncedRos ?? []} checkin={(board.checkins ?? []).find((item) => item.ro === checkinRo(openJob))}
         identifix={latestByRo(board.identifixRequests ?? []).get(checkinRo(openJob)) ?? null} vin={board.roVins?.[checkinRo(openJob)] ?? ""}
         bayScan={board.roScans?.[checkinRo(openJob)] ?? null} />}
