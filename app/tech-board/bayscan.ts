@@ -51,6 +51,19 @@ export function deviceAuth(authorization: string | null, deviceId: string, secre
 export const normalizeVin = (value: unknown) => String(value ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 export const validVin = (vin: string) => /^[A-HJ-NPR-Z0-9]{17}$/.test(vin);
 
+/** Header badge for scans still waiting on a writer. Hidden when the count is zero. */
+export function unmatchedHeaderBadge(count: number): { count: number; href: "#unmatched-scans"; label: string } | null {
+  const n = Number.isInteger(count) && count > 0 ? count : 0;
+  if (!n) return null;
+  return { count: n, href: "#unmatched-scans", label: n === 1 ? "1 unmatched" : `${n} unmatched` };
+}
+
+/** Row title. An empty or missing VIN is kept, and labeled so it is not shown as a blank VIN. */
+export function unmatchedVinLabel(vin: unknown) {
+  const clean = normalizeVin(vin);
+  return validVin(clean) ? `VIN ${clean}` : "VIN unreadable";
+}
+
 /** Known OBD status words. Anything else is kept as sent (lowercased) — never collapsed to "stored". */
 export const SCAN_CODE_STATUSES = ["confirmed", "pending", "permanent", "active", "history", "stored"] as const;
 export type ScanCode = { code: string; status: string; desc: string };
@@ -218,7 +231,8 @@ export function parseScan(body: Record<string, unknown>, headerDevice = ""): Bay
   const deviceId = s(headerDevice || body.deviceId, 40);
   if (!deviceId) return { error: "deviceId is required" };
   const vin = normalizeVin(body.vin);
-  if (!validVin(vin)) return { error: "vin must be a 17-character VIN" };
+  // A missing VIN is saved unmatched. A non-empty VIN that is not 17 valid characters is still rejected.
+  if (vin && !validVin(vin)) return { error: "vin must be a 17-character VIN" };
   const modules = mergeDuplicateModules((Array.isArray(body.modules) ? body.modules : []).slice(0, 80).map((item) => {
     const m = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
     const codes = (Array.isArray(m.codes) ? m.codes : []).slice(0, 60).map((c) => {
@@ -259,9 +273,23 @@ export function normalizeStoredScan(value: unknown): BayScan {
 /** Unique codes across modules (board check-in codes). */
 export const scanCodes = (scan: Pick<BayScan, "modules">) => normalizeDtcs(scan.modules.flatMap((m) => m.codes.map((c) => c.code)));
 
+/** Bot GET list of scans still waiting for a writer. A missing VIN is null, not an empty string. */
+export function botUnmatchedScans(scans: { id: number; receivedAt: string; vin: string; scan: Pick<BayScan, "modules">; photos?: unknown[] }[]) {
+  return scans.map((item) => {
+    const vin = normalizeVin(item.vin);
+    return {
+      id: item.id,
+      time: item.receivedAt,
+      vin: validVin(vin) ? vin : null,
+      codeCount: scanCodes(item.scan).length,
+      photoCount: Array.isArray(item.photos) ? item.photos.length : 0,
+    };
+  });
+}
+
 /** Check-in notes text: label + per-module codes with status. */
 export function scanNotes(scan: BayScan) {
-  const lines = [`${BAYSCAN_LABEL} · Bay Scan ${scan.deviceId} · ${scan.scannedAt}`, `VIN ${scan.vin}${scan.odometer !== null ? ` · ${scan.odometer} mi` : ""}${scan.protocol ? ` · ${scan.protocol}` : ""} · MIL ${scan.milOn ? "ON" : "off"}`];
+  const lines = [`${BAYSCAN_LABEL} · Bay Scan ${scan.deviceId} · ${scan.scannedAt}`, `VIN ${validVin(scan.vin) ? scan.vin : "unreadable"}${scan.odometer !== null ? ` · ${scan.odometer} mi` : ""}${scan.protocol ? ` · ${scan.protocol}` : ""} · MIL ${scan.milOn ? "ON" : "off"}`];
   for (const m of scan.modules) lines.push(m.codes.length
     ? `${m.name}${m.addr ? ` (${m.addr})` : ""}: ${m.codes.map((c) => `${c.code} ${c.status}${c.desc ? ` – ${c.desc}` : ""}`).join("; ")}`
     : `${m.name}${m.addr ? ` (${m.addr})` : ""}: No codes`);
@@ -287,7 +315,7 @@ export function matchScanVin(vin: string, ros: OpenRo[], writerVins: Map<string,
   const target = normalizeVin(vin);
   const open = ros.filter(isOpenRo);
   const known = (ro: OpenRo) => normalizeVin(writerVins.get(ro.ro) || ro.vin);
-  if (!validVin(target)) return { matches: [] as OpenRo[], by: "none" as const, unknownVin: 0 };
+  if (!target || !validVin(target)) return { matches: [] as OpenRo[], by: "none" as const, unknownVin: 0 };
   const full = open.filter((ro) => known(ro) === target);
   const unknownVin = open.filter((ro) => !validVin(known(ro))).length;
   if (full.length) return { matches: full, by: "vin" as const, unknownVin };

@@ -1044,6 +1044,8 @@ body {
 .tb-bayscan-btn { min-height: 48px; min-width: 132px; padding: 0 22px; border: 0; border-radius: 10px; background: #1786e8; color: #fff; font-size: 18px; font-weight: 800; line-height: 1; cursor: pointer; touch-action: manipulation; }
 .tb-bayscan-btn:hover:not(:disabled) { background: #3b9cf0; }
 .tb-bayscan-btn:disabled { opacity: .6; cursor: default; }
+.tb-unmatched-badge { display: inline-flex; align-items: center; min-height: 48px; padding: 0 16px; border-radius: 10px; background: #c0392b; color: #fff; font-size: 16px; font-weight: 800; line-height: 1; text-decoration: none; }
+.tb-unmatched-badge:hover { background: #e74c3c; color: #fff; }
 .tb-bayscan-status { margin: 0; font-size: 15px; font-weight: 800; color: #fcd77a; line-height: 1.3; }
 .tb-bayscan-status[data-status="done"] { color: #8ee0b8; }
 .tb-bayscan-status[data-status="failed"], .tb-bayscan-status[data-status="expired"] { color: #f0a8a2; }
