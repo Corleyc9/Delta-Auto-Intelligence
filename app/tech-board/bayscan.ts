@@ -61,7 +61,7 @@ export type BayScan = { deviceId: string; vin: string; odometer: number | null; 
 export type ScanPhotoView = { id: number; attachStatus: string; attachError: string };
 /** Latest Bay Scan attached to an RO, as the ticket drawer shows it. */
 export type RoScanView = { id: number; tekStatus: string; tekError: string; modules: ScanModule[]; readinessSummary: string;
-  photos?: ScanPhotoView[]; photoRequest?: "" | "pending" | "claimed" };
+  vin?: string; photos?: ScanPhotoView[]; photoRequest?: "" | "pending" | "claimed" };
 
 /** How often the board refreshes while a Bay Scan request is still in progress. */
 export const SCAN_REQUEST_POLL_MS = 4000;

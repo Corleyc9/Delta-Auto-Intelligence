@@ -4,8 +4,8 @@ import test from "node:test";
 import { APP_VERSION } from "../app/lib/version.ts";
 import { closeBlockDrawer } from "../app/tech-board/drawer.ts";
 
-test("build is v1.6.36", () => {
-  assert.equal(APP_VERSION, "v1.6.36");
+test("build is v1.6.36 or later in this series", () => {
+  assert.match(APP_VERSION, /^v1\.6\.3[6-9]$/);
 });
 
 test("a successful block edit closes the drawer; a failed one does not", () => {

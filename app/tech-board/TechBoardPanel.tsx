@@ -52,7 +52,7 @@ function UnmatchedScans({ board, onSave, readOnly }: { board: Board; onSave: Act
         return (<li key={item.id}><i style={{ background: "#c0392b" }} /><div><strong>VIN {item.vin}</strong>
           <span>{item.deviceId} · {new Date(item.receivedAt).toLocaleString("en-US", { timeZone: "America/Chicago" })} · {item.matchCount > 1 ? `${item.matchCount} open ROs have this VIN` : "no open RO has this VIN"} · {codes.length ? codes.join(" ") : "no codes"} · <a href={`/bayscan/report/${item.id}`}>Report</a></span>
           <ScanPhotos photos={item.photos} pending={item.photoRequest === "pending" || item.photoRequest === "claimed"} />
-          <ScanModules modules={modules} readiness={item.scan.readinessSummary} />
+          <ScanModules modules={modules} readiness={item.scan.readinessSummary} vin={item.vin} />
           <RoPicker ros={board.syncedRos ?? []} vins={board.roVins} pinVin={item.vin} value={pick[item.id] ?? null} onPick={(ro) => setPick((prev) => ({ ...prev, [item.id]: ro?.ro ?? "" }))} /></div>
           <button className="tb-approve" disabled={readOnly || !pick[item.id]} onClick={() => onSave({ action: "bayscan-attach", id: item.id, ro: pick[item.id] })}>Attach</button>
           <button disabled={readOnly} onClick={() => onSave({ action: "bayscan-dismiss", id: item.id })}>Dismiss</button></li>);
