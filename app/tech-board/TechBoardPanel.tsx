@@ -17,6 +17,7 @@ import { checkinRo, requestedJobLines, type Checkin } from "./dtc";
 import { latestByRo, requestStatusText, type IdentifixRequest } from "./identifix";
 import { closeBlockDrawer } from "./drawer";
 import { DIAG_END, blockRo, LUNCH_END, LUNCH_START, cardSpan, clampStart, dayWallLimit, isLockedJob, isStalled, wallEnd } from "./scheduler";
+import { handleScheduleWheel } from "./scroll-chain";
 
 type Tech = { initials: string; name: string; dayMinutes: number; diagBlockMinutes: number; dayStartMinute: number; active: boolean };
 type Job = {
@@ -405,6 +406,19 @@ export default function TechBoardPanel({ initial, initialOpenRo, mode = "writer"
   const [notice, setNotice] = useState("");
   const suppressClickUntil = useRef(0); // a resize ends with a click on the column; ignore it
   const tap = useRef<{ x: number; y: number; t: number } | null>(null);
+  // Wheel (not pointer): the schedule scrolls on its own, then the page at the top and bottom.
+  // passive: false so that handoff can cancel the browser's trapped wheel. Shift-wheel and
+  // sideways pans are left alone. Block drag and the bottom-edge resize stay on pointer events.
+  const detachWheel = useRef<(() => void) | null>(null);
+  const scheduleRef = useCallback((node: HTMLDivElement | null) => {
+    detachWheel.current?.();
+    detachWheel.current = null;
+    if (!node) return;
+    const onWheel = (event: WheelEvent) => handleScheduleWheel(node, event);
+    node.addEventListener("wheel", onWheel, { passive: false });
+    detachWheel.current = () => node.removeEventListener("wheel", onWheel);
+  }, []);
+  useEffect(() => () => { detachWheel.current?.(); detachWheel.current = null; }, []);
   const techView = mode === "tech";
   useEffect(() => { if (techView && initial) setBoard(initial); }, [techView, initial]);
 
@@ -556,7 +570,7 @@ export default function TechBoardPanel({ initial, initialOpenRo, mode = "writer"
       {notice && <p className="tb-notice" role="status">{notice}</p>}
       {!techView && <div className="panel tb-requests tb-schedule-panel"><ScheduleRequestBox requests={board.scheduleRequests ?? []} busy={busy} readOnly={Boolean(initial)}
         onSubmit={(value) => act({ action: "schedule-request-add", ...value })} onDone={(value) => act({ action: "schedule-request-ack", ...value })} /></div>}
-      <div className="panel tb-board">
+      <div className="panel tb-board" ref={scheduleRef}>
         <div className="tb-grid" style={{ gridTemplateColumns: `56px repeat(${lanes.length}, minmax(150px, 1fr))` }}>
           <div className="tb-col-head tb-corner" />
           {lanes.map((lane) => {
