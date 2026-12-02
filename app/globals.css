@@ -1051,7 +1051,9 @@ body {
 .tb-toolbar button { min-height: 42px; padding: 0 16px; border: 1px solid var(--border); border-radius: 8px; background: #15191d; color: #d9dde0; cursor: pointer; }
 .tb-toolbar button:hover { border-color: #4a5158; color: var(--white); }
 .tech-board-error { color: var(--red-hot); }
-.tb-board { margin-top: 18px; padding: 0 18px 22px; max-height: calc(100dvh - 150px); overflow: auto; }
+/* Sticky tech headers live in this box, and the days pan sideways. Vertical wheel still has to
+   reach the page at the top and bottom (v1.6.38); sideways overscroll must not become a history swipe. */
+.tb-board { margin-top: 18px; padding: 0 18px 22px; max-height: calc(100dvh - 150px); overflow-x: auto; overflow-y: auto; overscroll-behavior-x: contain; overscroll-behavior-y: auto; }
 .tb-grid { display: grid; column-gap: 12px; min-width: 980px; }
 .tb-col-head { display: flex; flex-direction: column; gap: 3px; padding: 8px 2px 14px; border-bottom: 1px solid rgba(52,58,64,.65); margin-bottom: 12px; position: sticky; top: 0; z-index: 8; background: #101418; }
 .tb-col-head strong { font-size: 14px; }
@@ -1263,8 +1265,9 @@ body {
 .tb-front-label { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; padding-right: 6px; font-size: 10px; line-height: 1.25; color: #f59e0b; text-transform: uppercase; letter-spacing: .03em; }
 .tb-front-label b { font-size: 11px; color: #e5e7eb; }
 .tb-front { display: flex; flex-direction: column; gap: 4px; padding: 4px; background: rgba(245,158,11,.07); border-bottom: 2px solid rgba(245,158,11,.5); }
-/* v1.6.35: the 6–7 AM pile scrolls inside about two hours of the day scale (1.4px per minute). */
-.tb-front.tb-front-office { min-height: 84px; max-height: 168px; overflow-y: auto; overscroll-behavior: contain; }
+/* v1.6.35: the 6–7 AM pile scrolls inside about two hours of the day scale (1.4px per minute).
+   v1.6.38: once that pile is at its edge, the wheel continues into the schedule and then the page. */
+.tb-front.tb-front-office { min-height: 84px; max-height: 168px; overflow-y: auto; overscroll-behavior-y: auto; }
 .tb-front-card { cursor: grab; display: flex; flex-direction: column; gap: 2px; padding: 4px 6px; border-left: 4px solid; border-radius: 6px; background: rgba(255,255,255,.06); font-size: 11px; }
 .tb-front-card strong { font-size: 11px; }
 .tb-front.tb-early { background: rgba(148,163,184,.06); border-bottom-color: rgba(148,163,184,.45); }
