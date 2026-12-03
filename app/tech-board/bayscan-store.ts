@@ -45,6 +45,9 @@ export const BAYSCAN_SQL = [
     status TEXT NOT NULL DEFAULT 'pending', reason TEXT NOT NULL DEFAULT '', message TEXT NOT NULL DEFAULT '',
     scan_id INTEGER, vin_mismatch INTEGER NOT NULL DEFAULT 0, matched_ro TEXT NOT NULL DEFAULT '')`,
   `CREATE INDEX IF NOT EXISTS bayscan_scan_requests_status_idx ON bayscan_scan_requests (status, created_at, id)`,
+  // v1.6.42: the reader's fast poll of WIP and Estimate ROs created in the last 2 days, with their VINs.
+  `CREATE TABLE IF NOT EXISTS board_recent_ros (ro TEXT PRIMARY KEY, section TEXT NOT NULL DEFAULT '', customer TEXT NOT NULL DEFAULT '', vehicle TEXT NOT NULL DEFAULT '',
+    label TEXT NOT NULL DEFAULT '', vin TEXT NOT NULL DEFAULT '', detail_url TEXT NOT NULL DEFAULT '', age_days INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, seen_at TEXT NOT NULL)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS bayscan_scan_requests_one_active_ro ON bayscan_scan_requests (ro) WHERE status IN ('pending', 'claimed', 'scanning')`,
 ];
 /** Columns added after the first Bay Scan release. "duplicate column" on a current table is expected. */

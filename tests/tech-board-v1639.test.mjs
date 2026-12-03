@@ -103,7 +103,7 @@ test("the header badge counts unmatched scans and the list labels a missing VIN"
   assert.deepEqual(unmatchedHeaderBadge(2), { count: 2, href: "#unmatched-scans", label: "2 unmatched" });
   const panel = src("../app/tech-board/TechBoardPanel.tsx");
   const tech = src("../app/tech-board/TechPage.tsx");
-  assert.match(panel, /unmatchedHeaderBadge\(\(board\.unmatchedScans \?\? \[\]\)\.length\)/);
+  assert.match(panel, /unmatchedHeaderBadge\(\(board\.unmatchedScans \?\? \[\]\)\.filter\(\(scan\) => !scan\.holding\)\.length\)/);
   assert.match(panel, /data-testid="unmatched-badge"/);
   assert.match(panel, /href=\{unmatchedBadge\.href\}/);
   assert.match(panel, /techView \? null : unmatchedHeaderBadge/);

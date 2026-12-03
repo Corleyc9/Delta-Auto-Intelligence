@@ -297,7 +297,7 @@ export function scanNotes(scan: BayScan) {
   return lines.join("\n").slice(0, 2000);
 }
 
-export type OpenRo = { ro: string; customer: string; vehicle: string; vin?: string; section?: string; status?: string; posted?: boolean; detailUrl?: string };
+export type OpenRo = { ro: string; customer: string; vehicle: string; vin?: string; section?: string; status?: string; posted?: boolean; detailUrl?: string; ageDays?: number };
 /** Open = not closed / posted / paid. */
 export const isOpenRo = (ro: OpenRo) => !ro.posted && !/closed|posted|paid/i.test(`${ro.status ?? ""} ${ro.section ?? ""}`);
 

@@ -1,11 +1,13 @@
 // v1.6.18: Bay Scan scanner endpoint. Auth: Authorization: Bearer <BAYSCAN_DEVICE_KEY entry> + x-bayscan-device: <deviceId>.
 // v1.6.23: optional scanRequestId attaches the scan to the RO on that request.
+// v1.6.42: a scan with no scanRequestId matches only WIP/Estimate ROs created in the last 2 days, and is held 5 min if none fits.
 // v1.6.26: a request with no RO uses the same VIN / unique-last-6 match as a scan with no request.
 // This key is accepted ONLY here, on /api/bayscan/photo-request, and on /api/bayscan/scan-request/*.
 // TECH_BOARD_BOT_KEY / READER_API_KEY are not accepted here.
 import { runtimeEnv } from "@/app/lib/runtime";
 import { r2Bucket } from "@/app/lib/r2";
-import { DEVICE_HEADER, deviceAuth, matchScanVin, parseScan, scanReply } from "@/app/tech-board/bayscan";
+import { DEVICE_HEADER, deviceAuth, parseScan, scanReply, validVin } from "@/app/tech-board/bayscan";
+import { SCAN_HOLD_MS, loadRecentRos, matchRecentScan } from "@/app/tech-board/bayscan-recent";
 import { receiveRequestedScan, saveMatchedBayScan, scanRequestIdFrom } from "@/app/tech-board/bayscan-request";
 import { initializeTechBoard, loadRoVins, loadSyncedRos, techBoardDb } from "@/app/tech-board/store";
 
@@ -28,9 +30,11 @@ export async function POST(request: Request) {
       ros: await loadSyncedRos(db), writerVins: await loadRoVins(db), now, bucket: r2Bucket(env),
     });
   }
-  // No scanRequestId: VIN match, then unique last-6. Unchanged from v1.6.22.
-  const { matches, by, unknownVin } = matchScanVin(scan.vin, await loadSyncedRos(db), await loadRoVins(db));
+  // v1.6.42: no scanRequestId → match by itself. Only WIP and Estimate ROs created in the last 2 days are candidates:
+  // full VIN first, then a unique last 6. No match → saved and held for 5 minutes while the reader's fast poll brings new ROs.
+  const { matches, by, unknownVin } = matchRecentScan(scan.vin, await loadSyncedRos(db), await loadRecentRos(db), await loadRoVins(db));
   const match = matches.length === 1 ? matches[0] : null;
   const id = await saveMatchedBayScan(db as never, scan, match, matches.length, now, r2Bucket(env));
-  return Response.json({ ...scanReply(match, id), matchedBy: match ? by : null, openRosWithoutVin: unknownVin });
+  const holdReply = !match && validVin(scan.vin) ? { holding: true, holdSeconds: SCAN_HOLD_MS / 1000, display: "Holding – looking for the ticket" } : {};
+  return Response.json({ ...scanReply(match, id), matchedBy: match ? by : null, openRosWithoutVin: unknownVin, ...holdReply });
 }

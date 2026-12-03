@@ -329,6 +329,8 @@ export async function loadSyncedRos(db: D1) {
     // v1.6.19: VIN from the reader (2.1.3 reads it for every job-board RO); a writer-entered VIN still wins.
     vin: String(order.vin || "").toUpperCase(), section: String(order.section || ""),
     status: String((order as { status?: unknown }).status || ""),
+    // v1.6.42: whole days since the RO was created (Job Board card). Bay Scan only auto-matches ROs from the last 2 days.
+    ...(Number.isFinite(Number(order.ageDays)) && order.ageDays !== undefined && order.ageDays !== null ? { ageDays: Number(order.ageDays) } : {}),
   }));
 }
 
