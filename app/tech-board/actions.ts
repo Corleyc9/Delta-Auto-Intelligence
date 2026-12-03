@@ -10,6 +10,7 @@ import { recordScheduleRequestEvent, recordSuggestionEvent, recordUpdateEvent } 
 import { sendInstant } from "@/app/tech-board/teams-notify";
 import { newIdentifixRequest, webhookBody } from "@/app/tech-board/identifix";
 import { notifyIdentifixWebhook } from "@/app/tech-board/identifix-notify";
+import { scanIsHolding } from "@/app/tech-board/bayscan-recent";
 import { addIdentifixRequest, loadIdentifixRequests, getScan, loadRoScans, loadRoVins, loadUnmatchedScans, markScan, setRoVin } from "@/app/tech-board/store";
 import { normalizeVin, validVin } from "@/app/tech-board/bayscan";
 import { createScanRequest, loadScanRequestViews, scanRequestTarget } from "@/app/tech-board/bayscan-request";
@@ -32,7 +33,9 @@ export async function boardPayload(db: Awaited<ReturnType<typeof techBoardDb>>, 
   const checkins = await loadCheckins(db);
   const identifixRequests = await loadIdentifixRequests(db);
   const roVins = Object.fromEntries(await loadRoVins(db)); // v1.6.18 writer-entered VINs
-  const unmatchedScans = await loadUnmatchedScans(db);
+  const nowMs = Date.now();
+  // v1.6.42: a scan with a VIN is `holding` for 5 minutes (waiting for its ticket) before it counts as Unmatched.
+  const unmatchedScans = (await loadUnmatchedScans(db)).map((scan) => ({ ...scan, holding: scanIsHolding(scan, nowMs) }));
   const roScans = await loadRoScans(db as never); // v1.6.21 per-module Bay Scan + Tekmetric attach status, by RO
   const scanRequests = await loadScanRequestViews(db as never, new Date().toISOString()); // v1.6.23 live Bay Scan request status
   return { identifixRequests, roVins, unmatchedScans, roScans, scanRequests, today, days, date: selected, techs, jobs: jobs.filter((job) => !job.hidden), updates, timeOff, poolRequests,

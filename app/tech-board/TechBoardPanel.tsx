@@ -38,7 +38,7 @@ export type Board = {
   roVins?: Record<string, string>; unmatchedScans?: UnmatchedScan[]; roScans?: Record<string, RoScanView>;
   scanRequests?: ScanRequestView[];
 };
-type UnmatchedScan = { id: number; deviceId: string; vin: string; receivedAt: string; matchCount: number; scan: { modules?: ScanModule[]; odometer: number | null; readinessSummary?: string }; photos?: ScanPhotoView[]; photoRequest?: "" | "pending" | "claimed" };
+type UnmatchedScan = { id: number; deviceId: string; vin: string; receivedAt: string; matchCount: number; scan: { modules?: ScanModule[]; odometer: number | null; readinessSummary?: string }; photos?: ScanPhotoView[]; photoRequest?: "" | "pending" | "claimed"; holding?: boolean };
 
 /** v1.6.18: Bay Scan scans whose VIN matched 0 or 2+ open ROs — a writer picks the RO. */
 function UnmatchedScans({ board, onSave, readOnly }: { board: Board; onSave: Act; readOnly: boolean }) {
@@ -52,8 +52,8 @@ function UnmatchedScans({ board, onSave, readOnly }: { board: Board; onSave: Act
         const modules = item.scan.modules ?? [];
         const codes = [...new Set(modules.flatMap((m) => m.codes.map((c) => c.code)))];
         const readable = validVin(item.vin);
-        return (<li key={item.id}><i style={{ background: "#c0392b" }} /><div><strong>{unmatchedVinLabel(item.vin)}</strong>
-          <span>{item.deviceId} · {new Date(item.receivedAt).toLocaleString("en-US", { timeZone: "America/Chicago" })} · {readable ? (item.matchCount > 1 ? `${item.matchCount} open ROs have this VIN` : "no open RO has this VIN") : "saved without a VIN"} · {codes.length ? codes.join(" ") : "no codes"} · <a href={`/bayscan/report/${item.id}`}>Report</a></span>
+        return (<li key={item.id}><i style={{ background: item.holding ? "#e0a800" : "#c0392b" }} /><div><strong>{unmatchedVinLabel(item.vin)}</strong>
+          <span>{item.deviceId} · {new Date(item.receivedAt).toLocaleString("en-US", { timeZone: "America/Chicago" })} · {item.holding ? "waiting for its ticket (checked every minute for 5 min)" : readable ? (item.matchCount > 1 ? `${item.matchCount} open ROs have this VIN` : "no new WIP or estimate RO has this VIN") : "saved without a VIN"} · {codes.length ? codes.join(" ") : "no codes"} · <a href={`/bayscan/report/${item.id}`}>Report</a></span>
           <ScanPhotos photos={item.photos} pending={item.photoRequest === "pending" || item.photoRequest === "claimed"} />
           <ScanModules modules={modules} readiness={item.scan.readinessSummary} vin={item.vin} />
           <RoPicker ros={openRos} vins={board.roVins} pinVin={readable ? item.vin : ""} value={pick[item.id] ?? null} onPick={(ro) => setPick((prev) => ({ ...prev, [item.id]: ro?.ro ?? "" }))} /></div>
@@ -540,7 +540,7 @@ export default function TechBoardPanel({ initial, initialOpenRo, mode = "writer"
     window.addEventListener("pointerup", up, { once: true });
   }
 
-  const unmatchedBadge = techView ? null : unmatchedHeaderBadge((board.unmatchedScans ?? []).length);
+  const unmatchedBadge = techView ? null : unmatchedHeaderBadge((board.unmatchedScans ?? []).filter((scan) => !scan.holding).length);
 
   return (
     <section className="job-control-page tech-board-page">

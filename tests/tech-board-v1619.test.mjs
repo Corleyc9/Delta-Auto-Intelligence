@@ -32,7 +32,7 @@ test("ingest keeps vin/year/make/model; store + route use synced VIN; reader 2.1
   const ingest = src("../app/api/job-board/route.ts");
   assert.ok(ingest.includes("vin: /^[A-HJ-NPR-Z0-9]{17}$/") && ingest.includes("make: String("));
   assert.ok(src("../app/tech-board/store.ts").includes('vin: String(order.vin || "").toUpperCase()'));
-  assert.ok(src("../app/api/bayscan/scan/route.ts").includes("matchScanVin("));
+  assert.ok(src("../app/api/bayscan/scan/route.ts").includes("matchRecentScan("));
   assert.ok(src("../reader/version.py").includes('READER_VERSION = "2.1.3"'));
   assert.ok(src("../reader/reader.py").includes("attach_ro_vehicles(context, repair_orders, appointments)"));
   assert.match(src("../app/lib/version.ts"), /"v1\.6\.(19|[2-9]\d)"/);

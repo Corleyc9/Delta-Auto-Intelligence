@@ -12,8 +12,8 @@ import { newSuggestion } from "../app/tech-board/suggestions.ts";
 const src = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const TEXT = "Make the % buttons bigger\nAnd stack them\n\nOn the card";
 
-test("build is v1.6.41", () => {
-  assert.equal(APP_VERSION, "v1.6.41");
+test("build is v1.6.41 or later", () => {
+  assert.match(APP_VERSION, /^v1\.6\.(4[1-9]|[5-9]\d)$/);
 });
 
 test("a suggestion keeps internal line breaks on the way into storage", () => {
