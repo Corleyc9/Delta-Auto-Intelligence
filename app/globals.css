@@ -1252,7 +1252,8 @@ body {
 .tb-suggest-form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .tb-suggest-form textarea { width: 100%; }
 .tb-suggest-form .tb-primary { align-self: flex-start; }
-.tb-suggest-body { display: flex; flex-direction: column; gap: 3px; flex: 1; }
+/* v1.6.41: stored suggestion newlines stay visible. Writer list and /tech share this class. */
+.tb-suggest-body { display: flex; flex-direction: column; gap: 3px; flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tb-suggest-reply { font-size: 13px; color: #8cc4f5; }
 .tb-suggest-edit { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
 .tb-suggest-edit input { flex: 1; min-width: 160px; }
