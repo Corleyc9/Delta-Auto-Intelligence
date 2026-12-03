@@ -22,7 +22,7 @@ const row = (ro, tech, extra = {}) => ({
 const onTech = (board, roNumber, tech) => board.filter((job) => job.roNumber === roNumber && job.tech === tech && !job.custom && job.status !== "front-office");
 
 test("build is v1.6.31 or newer", () => {
-  assert.match(APP_VERSION, /^v1\.6\.3[1-9]$/);
+  assert.match(APP_VERSION, /^v1\.6\.(3[1-9]|[4-9]\d)$/);
 });
 
 test("keepToday does not keep a block when the Tekmetric tech changed", () => {

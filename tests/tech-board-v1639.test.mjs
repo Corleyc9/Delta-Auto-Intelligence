@@ -34,8 +34,8 @@ async function db() {
   return database;
 }
 
-test("build is v1.6.39", () => {
-  assert.equal(APP_VERSION, "v1.6.39");
+test("build is v1.6.39 or newer", () => {
+  assert.match(APP_VERSION, /^v1\.6\.(39|[4-9]\d)$/);
 });
 
 test("a missing VIN is saved unmatched, and a malformed VIN is still rejected", async () => {

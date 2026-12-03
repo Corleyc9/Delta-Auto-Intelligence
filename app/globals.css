@@ -1053,8 +1053,9 @@ body {
 .tb-toolbar button { min-height: 42px; padding: 0 16px; border: 1px solid var(--border); border-radius: 8px; background: #15191d; color: #d9dde0; cursor: pointer; }
 .tb-toolbar button:hover { border-color: #4a5158; color: var(--white); }
 .tech-board-error { color: var(--red-hot); }
-/* Sticky tech headers live in this box, and the days pan sideways. Vertical wheel still has to
-   reach the page at the top and bottom (v1.6.38); sideways overscroll must not become a history swipe. */
+/* Sticky tech headers live in this box, and the days pan sideways. A vertical wheel scrolls
+   the day, then the page, including the tick that crosses 5 PM (v1.6.40). Sideways overscroll
+   must not become a history swipe. */
 .tb-board { margin-top: 18px; padding: 0 18px 22px; max-height: calc(100dvh - 150px); overflow-x: auto; overflow-y: auto; overscroll-behavior-x: contain; overscroll-behavior-y: auto; }
 .tb-grid { display: grid; column-gap: 12px; min-width: 980px; }
 .tb-col-head { display: flex; flex-direction: column; gap: 3px; padding: 8px 2px 14px; border-bottom: 1px solid rgba(52,58,64,.65); margin-bottom: 12px; position: sticky; top: 0; z-index: 8; background: #101418; }

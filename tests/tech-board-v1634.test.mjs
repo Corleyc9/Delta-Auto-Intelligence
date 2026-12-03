@@ -44,7 +44,7 @@ function bucket() {
 }
 
 test("build is v1.6.34 or newer", () => {
-  assert.match(APP_VERSION, /^v1\.6\.3[4-9]$/);
+  assert.match(APP_VERSION, /^v1\.6\.(3[4-9]|[4-9]\d)$/);
 });
 
 test("a 0-code report names the VIN, every module, and No codes, and still queues for Tekmetric", async () => {

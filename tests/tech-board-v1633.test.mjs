@@ -21,7 +21,7 @@ const front = (ro, tech, laneDate = "2026-11-30") => ({
 const onGrid = (board, roNumber, name) => board.find((job) => job.roNumber === roNumber && job.jobName === name && job.status !== "front-office" && !job.hidden);
 
 test("build is v1.6.33 or newer", () => {
-  assert.match(APP_VERSION, /^v1\.6\.3[3-9]$/);
+  assert.match(APP_VERSION, /^v1\.6\.(3[3-9]|[4-9]\d)$/);
 });
 
 test("38653: the open ABS job is on Stacy when the diagnostic is already in the front office", () => {

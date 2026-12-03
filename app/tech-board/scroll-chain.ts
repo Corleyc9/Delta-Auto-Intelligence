@@ -1,7 +1,10 @@
-// The schedule grid is a fixed-height box that also pans sideways. On Mac Chrome and Safari a
-// vertical wheel (trackpad or mouse) latches onto that box: it scrolls the grid, then stops at
-// the top or bottom instead of continuing down the page. A grid that only overflows sideways
-// swallows the wheel completely. This hands the leftover vertical wheel to the page.
+// The schedule grid is a fixed-height box that also pans sideways. A vertical wheel over it
+// scrolls that box. If the tick still fits partly inside the box, the browser scrolls those
+// leftover pixels and then drops the rest: the page does not move, and a trackpad gesture
+// stays latched to the box, so scrolling stops dead at the top or at 5 PM.
+// Vertical ticks are applied here instead. The schedule (and the 6–7 AM row inside it) takes
+// what it still has room for, and the same tick's remainder moves the page. Shift-wheel,
+// pinch-zoom, and a mostly sideways flick stay with the browser so horizontal pan still works.
 
 const EDGE = 1;
 
@@ -14,8 +17,7 @@ type Box = {
 
 export type WheelPlan =
   | { kind: "native" }
-  | { kind: "board"; deltaX: number; deltaY: number }
-  | { kind: "page"; deltaX: number; deltaY: number };
+  | { kind: "chain"; deltaX: number; nested: number; board: number; page: number };
 
 function toPixels(delta: number, mode: number, lineHeight: number, pageHeight: number) {
   if (mode === 1) return delta * lineHeight;
@@ -28,10 +30,11 @@ function isScrollableY(box: Box) {
   return box.scrollHeight - box.clientHeight > EDGE;
 }
 
-function canScrollY(box: Box, deltaY: number) {
-  if (deltaY === 0 || !isScrollableY(box)) return false;
-  if (deltaY < 0) return box.scrollTop > EDGE;
-  return box.scrollTop + box.clientHeight < box.scrollHeight - EDGE;
+/** Pixels this box can still move in the direction of deltaY. */
+function roomY(box: Box, deltaY: number) {
+  if (deltaY === 0 || !isScrollableY(box)) return 0;
+  if (deltaY < 0) return Math.max(0, box.scrollTop);
+  return Math.max(0, box.scrollHeight - box.clientHeight - box.scrollTop);
 }
 
 /** Decide who should consume one wheel tick over the schedule. Pure: no DOM, so it can be tested. */
@@ -54,14 +57,15 @@ export function planScheduleWheel(input: {
   const deltaX = toPixels(input.deltaX, input.deltaMode, lineHeight, pageHeight);
   const deltaY = toPixels(input.deltaY, input.deltaMode, lineHeight, pageHeight);
   if (deltaY === 0) return { kind: "native" };
-  const blocker = input.nested.find((box) => isScrollableY(box));
-  if (blocker && canScrollY(blocker, deltaY)) return { kind: "native" };
-  if (canScrollY(input.board, deltaY)) {
-    // A nested row (the 6–7 AM pile) is already at its edge. The browser will not pass the
-    // wheel on, so move the schedule ourselves. Otherwise let the schedule scroll natively.
-    return blocker ? { kind: "board", deltaX, deltaY } : { kind: "native" };
-  }
-  return { kind: "page", deltaX, deltaY };
+  const sign = Math.sign(deltaY);
+  let left = Math.abs(deltaY);
+  const nestedBox = input.nested.find((box) => isScrollableY(box));
+  const nestedTake = Math.min(left, nestedBox ? roomY(nestedBox, deltaY) : 0);
+  left -= nestedTake;
+  const boardTake = Math.min(left, roomY(input.board, deltaY));
+  left -= boardTake;
+  const signed = (amount: number) => (sign * amount) || 0;
+  return { kind: "chain", deltaX, nested: signed(nestedTake), board: signed(boardTake), page: signed(left) };
 }
 
 function readBox(el: HTMLElement): Box {
@@ -71,6 +75,10 @@ function readBox(el: HTMLElement): Box {
     clientHeight: el.clientHeight,
     scrollHeight: el.scrollHeight,
   };
+}
+
+function canScrollY(box: Box, deltaY: number) {
+  return roomY(box, deltaY) > EDGE;
 }
 
 function scrollPageBy(board: HTMLElement, deltaY: number) {
@@ -87,20 +95,71 @@ function scrollPageBy(board: HTMLElement, deltaY: number) {
   else window.scrollBy(0, deltaY);
 }
 
-/** Attach-point for the schedule box. Listener must be { passive: false } so preventDefault works. */
-export function handleScheduleWheel(board: HTMLElement, event: WheelEvent) {
-  const nested: Box[] = [];
+function nestedScroller(board: HTMLElement, event: WheelEvent) {
   let node: Node | null = event.target instanceof Node ? event.target : null;
   while (node && node !== board && node !== document.body && node !== document.documentElement) {
-    if (node instanceof HTMLElement) {
-      const box = readBox(node);
-      if (isScrollableY(box)) {
-        nested.push(box);
-        break;
-      }
-    }
+    if (node instanceof HTMLElement && isScrollableY(readBox(node))) return node;
     node = node.parentNode;
   }
+  return null;
+}
+
+type Pending = {
+  nestedEl: HTMLElement | null;
+  board: HTMLElement;
+  nestedBefore: number;
+  boardBefore: number;
+  boardLeftBefore: number;
+  pageBefore: number;
+  nested: number;
+  boardDelta: number;
+  page: number;
+  deltaX: number;
+};
+
+const pendingByBoard = new WeakMap<HTMLElement, Pending>();
+
+function missed(moved: number, wanted: number) {
+  if (wanted === 0) return false;
+  return Math.abs(moved) < Math.abs(wanted) * 0.5;
+}
+
+// A tick the browser will not let us cancel. It scrolls the latched box and drops the
+// remainder. After that default scroll, move whatever it did not move. One frame collects
+// every tick so a second tick does not see the first correction and skip itself.
+function rememberUncancelable(board: HTMLElement, nestedEl: HTMLElement | null, plan: Extract<WheelPlan, { kind: "chain" }>) {
+  let job = pendingByBoard.get(board);
+  if (!job) {
+    const root = document.scrollingElement;
+    job = {
+      nestedEl, board,
+      nestedBefore: nestedEl ? nestedEl.scrollTop : 0,
+      boardBefore: board.scrollTop,
+      boardLeftBefore: board.scrollLeft,
+      pageBefore: root ? root.scrollTop : window.scrollY,
+      nested: 0, boardDelta: 0, page: 0, deltaX: 0,
+    };
+    pendingByBoard.set(board, job);
+    requestAnimationFrame(() => {
+      const pending = pendingByBoard.get(board);
+      pendingByBoard.delete(board);
+      if (!pending) return;
+      if (pending.nestedEl && missed(pending.nestedEl.scrollTop - pending.nestedBefore, pending.nested)) pending.nestedEl.scrollTop += pending.nested;
+      if (missed(pending.board.scrollTop - pending.boardBefore, pending.boardDelta)) pending.board.scrollTop += pending.boardDelta;
+      if (missed(pending.board.scrollLeft - pending.boardLeftBefore, pending.deltaX)) pending.board.scrollLeft += pending.deltaX;
+      const pageNow = document.scrollingElement ? document.scrollingElement.scrollTop : window.scrollY;
+      if (missed(pageNow - pending.pageBefore, pending.page)) scrollPageBy(pending.board, pending.page);
+    });
+  }
+  job.nested += plan.nested;
+  job.boardDelta += plan.board;
+  job.page += plan.page;
+  job.deltaX += plan.deltaX;
+}
+
+/** Attach-point for the schedule box. Listener must be { passive: false } so preventDefault works. */
+export function handleScheduleWheel(board: HTMLElement, event: WheelEvent) {
+  const nestedEl = nestedScroller(board, event);
   const fontSize = Number.parseFloat(getComputedStyle(board).fontSize);
   const plan = planScheduleWheel({
     shiftKey: event.shiftKey,
@@ -108,17 +167,19 @@ export function handleScheduleWheel(board: HTMLElement, event: WheelEvent) {
     deltaX: event.deltaX,
     deltaY: event.deltaY,
     deltaMode: event.deltaMode,
-    nested,
+    nested: nestedEl ? [readBox(nestedEl)] : [],
     board: { scrollTop: board.scrollTop, clientHeight: board.clientHeight, scrollHeight: board.scrollHeight },
     lineHeight: Number.isFinite(fontSize) ? fontSize : 16,
     pageHeight: window.innerHeight || 800,
   });
-  if (plan.kind === "native" || !event.cancelable) return;
-  event.preventDefault();
-  if (plan.deltaX) board.scrollLeft += plan.deltaX;
-  if (plan.kind === "board") {
-    board.scrollTop += plan.deltaY;
+  if (plan.kind === "native") return;
+  if (!event.cancelable) {
+    rememberUncancelable(board, nestedEl, plan);
     return;
   }
-  scrollPageBy(board, plan.deltaY);
+  event.preventDefault();
+  if (plan.nested && nestedEl) nestedEl.scrollTop += plan.nested;
+  if (plan.board) board.scrollTop += plan.board;
+  if (plan.deltaX) board.scrollLeft += plan.deltaX;
+  if (plan.page) scrollPageBy(board, plan.page);
 }
