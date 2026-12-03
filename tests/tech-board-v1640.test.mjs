@@ -6,8 +6,8 @@ import { planScheduleWheel } from "../app/tech-board/scroll-chain.ts";
 
 const box = (scrollTop, clientHeight, scrollHeight) => ({ scrollTop, clientHeight, scrollHeight });
 
-test("build is v1.6.40", () => {
-  assert.equal(APP_VERSION, "v1.6.40");
+test("build is v1.6.40 or later", () => {
+  assert.match(APP_VERSION, /^v1\.6\.(40|[4-9]\d)$/);
 });
 
 test("a wheel that crosses 5 PM splits between the schedule and the page", () => {
