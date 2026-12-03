@@ -12,7 +12,7 @@ import chrysler from "../app/tech-board/dtc-data/chrysler.json" with { type: "js
 const REPORT_10_VIN = "1GNSCBKC7FR182715";
 
 test("build is v1.6.37 or newer", () => {
-  assert.match(APP_VERSION, /^v1\.6\.3[7-9]$/);
+  assert.match(APP_VERSION, /^v1\.6\.(3[7-9]|[4-9]\d)$/);
 });
 
 test("generic, GM, Ford, and Chrysler descriptions come from the matching table", () => {

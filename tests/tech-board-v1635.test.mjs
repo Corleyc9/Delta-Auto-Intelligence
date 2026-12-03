@@ -16,7 +16,7 @@ const job = (ro, extra = {}) => ({
 const now = new Date("2026-12-01T15:33:00.000Z"); // 9:33 AM Chicago, Tuesday
 
 test("build is v1.6.35 or newer", () => {
-  assert.match(APP_VERSION, /^v1\.6\.3[5-9]$/);
+  assert.match(APP_VERSION, /^v1\.6\.(3[5-9]|[4-9]\d)$/);
 });
 
 test("the 6–7 AM row scrolls and tech headers stay pinned on both schedules", () => {

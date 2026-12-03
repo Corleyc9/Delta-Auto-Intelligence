@@ -408,9 +408,10 @@ export default function TechBoardPanel({ initial, initialOpenRo, mode = "writer"
   const [notice, setNotice] = useState("");
   const suppressClickUntil = useRef(0); // a resize ends with a click on the column; ignore it
   const tap = useRef<{ x: number; y: number; t: number } | null>(null);
-  // Wheel (not pointer): the schedule scrolls on its own, then the page at the top and bottom.
-  // passive: false so that handoff can cancel the browser's trapped wheel. Shift-wheel and
-  // sideways pans are left alone. Block drag and the bottom-edge resize stay on pointer events.
+  // Wheel (not pointer): a vertical tick scrolls the schedule, and whatever does not fit
+  // continues onto the page in that same tick. passive: false so the handoff can cancel the
+  // browser's trapped wheel. Shift-wheel and sideways pans are left alone. Block drag and
+  // the bottom-edge resize stay on pointer events.
   const detachWheel = useRef<(() => void) | null>(null);
   const scheduleRef = useCallback((node: HTMLDivElement | null) => {
     detachWheel.current?.();

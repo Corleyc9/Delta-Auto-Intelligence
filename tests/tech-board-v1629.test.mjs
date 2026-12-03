@@ -9,7 +9,7 @@ import { normalizeJobs } from "../app/tech-board/ro-jobs.ts";
 const src = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 test("build is v1.6.29", () => {
-  assert.match(APP_VERSION, /^v1\.6\.(29|3\d)$/);
+  assert.match(APP_VERSION, /^v1\.6\.(29|[3-9]\d)$/);
 });
 
 test("the job-board sanitizer keeps concern, parts, and labor lines and drops the rest", () => {

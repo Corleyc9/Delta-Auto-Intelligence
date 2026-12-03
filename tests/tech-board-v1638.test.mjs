@@ -15,7 +15,7 @@ const src = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const box = (scrollTop, clientHeight, scrollHeight, overflowY) => ({ scrollTop, clientHeight, scrollHeight, ...(overflowY ? { overflowY } : {}) });
 
 test("build is v1.6.38 or later in this series", () => {
-  assert.match(APP_VERSION, /^v1\.6\.3[8-9]$/);
+  assert.match(APP_VERSION, /^v1\.6\.(3[89]|[4-9]\d)$/);
 });
 
 test("the schedule scrolls inside its box and does not trap the wheel at the edges", () => {
@@ -33,17 +33,22 @@ test("the schedule scrolls inside its box and does not trap the wheel at the edg
 
 test("vertical wheel stays in the schedule until an edge, then targets the page", () => {
   const board = box(40, 200, 800);
-  assert.equal(planScheduleWheel({ shiftKey: false, ctrlKey: false, deltaX: 0, deltaY: 80, deltaMode: 0, nested: [], board }).kind, "native");
-  assert.equal(planScheduleWheel({ shiftKey: false, ctrlKey: false, deltaX: 4, deltaY: -30, deltaMode: 0, nested: [], board }).kind, "native");
+  assert.deepEqual(planScheduleWheel({ shiftKey: false, ctrlKey: false, deltaX: 0, deltaY: 80, deltaMode: 0, nested: [], board }), { kind: "chain", deltaX: 0, nested: 0, board: 80, page: 0 });
+  assert.deepEqual(planScheduleWheel({ shiftKey: false, ctrlKey: false, deltaX: 4, deltaY: -30, deltaMode: 0, nested: [], board }), { kind: "chain", deltaX: 4, nested: 0, board: -30, page: 0 });
   const atBottom = planScheduleWheel({ shiftKey: false, ctrlKey: false, deltaX: 0, deltaY: 50, deltaMode: 0, nested: [], board: box(600, 200, 800) });
-  assert.deepEqual(atBottom, { kind: "page", deltaX: 0, deltaY: 50 });
+  assert.deepEqual(atBottom, { kind: "chain", deltaX: 0, nested: 0, board: 0, page: 50 });
   const atTop = planScheduleWheel({ shiftKey: false, ctrlKey: false, deltaX: 0, deltaY: -40, deltaMode: 0, nested: [], board: box(0, 200, 800) });
-  assert.deepEqual(atTop, { kind: "page", deltaX: 0, deltaY: -40 });
+  assert.deepEqual(atTop, { kind: "chain", deltaX: 0, nested: 0, board: 0, page: -40 });
+  // The tick that crosses the edge keeps the leftover on the page instead of dropping it.
+  const crossDown = planScheduleWheel({ shiftKey: false, ctrlKey: false, deltaX: 0, deltaY: 100, deltaMode: 0, nested: [], board: box(770, 200, 1000) });
+  assert.deepEqual(crossDown, { kind: "chain", deltaX: 0, nested: 0, board: 30, page: 70 });
+  const crossUp = planScheduleWheel({ shiftKey: false, ctrlKey: false, deltaX: 0, deltaY: -80, deltaMode: 0, nested: [], board: box(25, 200, 1000) });
+  assert.deepEqual(crossUp, { kind: "chain", deltaX: 0, nested: 0, board: -25, page: -55 });
   // Sideways-only grid: nothing vertical to scroll, so the page must move.
   const wideOnly = planScheduleWheel({ shiftKey: false, ctrlKey: false, deltaX: 0, deltaY: 90, deltaMode: 0, nested: [], board: box(0, 240, 240) });
-  assert.deepEqual(wideOnly, { kind: "page", deltaX: 0, deltaY: 90 });
+  assert.deepEqual(wideOnly, { kind: "chain", deltaX: 0, nested: 0, board: 0, page: 90 });
   const wideUp = planScheduleWheel({ shiftKey: false, ctrlKey: false, deltaX: 0, deltaY: -70, deltaMode: 0, nested: [], board: box(0, 240, 240) });
-  assert.deepEqual(wideUp, { kind: "page", deltaX: 0, deltaY: -70 });
+  assert.deepEqual(wideUp, { kind: "chain", deltaX: 0, nested: 0, board: 0, page: -70 });
 });
 
 test("shift-wheel and sideways pans stay native; a nested row scrolls, then the schedule", () => {
@@ -52,19 +57,23 @@ test("shift-wheel and sideways pans stay native; a nested row scrolls, then the 
   assert.equal(planScheduleWheel({ shiftKey: false, ctrlKey: false, deltaX: 80, deltaY: 10, deltaMode: 0, nested: [], board }).kind, "native");
   assert.equal(planScheduleWheel({ shiftKey: false, ctrlKey: true, deltaX: 0, deltaY: 100, deltaMode: 0, nested: [], board }).kind, "native");
   const pile = box(10, 70, 200, "auto");
-  assert.equal(planScheduleWheel({ shiftKey: false, ctrlKey: false, deltaX: 0, deltaY: 40, deltaMode: 0, nested: [pile], board }).kind, "native");
+  assert.deepEqual(planScheduleWheel({ shiftKey: false, ctrlKey: false, deltaX: 0, deltaY: 40, deltaMode: 0, nested: [pile], board }), { kind: "chain", deltaX: 0, nested: 40, board: 0, page: 0 });
   const pileEdge = planScheduleWheel({
     shiftKey: false, ctrlKey: false, deltaX: 12, deltaY: 36, deltaMode: 0, nested: [box(130, 70, 200, "auto")], board,
   });
-  assert.deepEqual(pileEdge, { kind: "board", deltaX: 12, deltaY: 36 });
+  assert.deepEqual(pileEdge, { kind: "chain", deltaX: 12, nested: 0, board: 36, page: 0 });
+  const pileCross = planScheduleWheel({
+    shiftKey: false, ctrlKey: false, deltaX: 0, deltaY: 50, deltaMode: 0, nested: [box(100, 80, 200, "auto")], board,
+  });
+  assert.deepEqual(pileCross, { kind: "chain", deltaX: 0, nested: 20, board: 30, page: 0 });
   const bothEdges = planScheduleWheel({
     shiftKey: false, ctrlKey: false, deltaX: 0, deltaY: 36, deltaMode: 0, nested: [box(130, 70, 200, "auto")], board: box(600, 200, 800),
   });
-  assert.deepEqual(bothEdges, { kind: "page", deltaX: 0, deltaY: 36 });
+  assert.deepEqual(bothEdges, { kind: "chain", deltaX: 0, nested: 0, board: 0, page: 36 });
   const lines = planScheduleWheel({
     shiftKey: false, ctrlKey: false, deltaX: 0, deltaY: 3, deltaMode: 1, nested: [], board: box(0, 100, 100), lineHeight: 16,
   });
-  assert.deepEqual(lines, { kind: "page", deltaX: 0, deltaY: 48 });
+  assert.deepEqual(lines, { kind: "chain", deltaX: 0, nested: 0, board: 0, page: 48 });
 });
 
 test("headless chrome: wheel over the schedule, its edges, and the rest of the page", async (t) => {
@@ -207,13 +216,22 @@ window.__ready = true;
     let after = await metrics();
     closeTo(after.board - before.board, 120, "down over schedule scrolls the grid", { before, after, point });
     closeTo(after.page - before.page, 0, "down over schedule does not move the page yet", { before, after });
-    assert.equal(after.prevented, false, "internal schedule scroll stays native");
+    assert.equal(after.prevented, true, "vertical wheel is taken over so the leftover can chain");
 
     before = await metrics();
     await wheel(point.x, point.y, 0, -80);
     after = await metrics();
     closeTo(after.board - before.board, -80, "up over schedule scrolls the grid", { before, after });
     closeTo(after.page - before.page, 0, "up over schedule does not move the page yet", { before, after });
+
+    await evalJs("board.scrollTop = Math.max(0, board.scrollHeight - board.clientHeight - 30);");
+    point = await place("board");
+    before = await metrics();
+    await wheel(point.x, point.y, 0, 100);
+    after = await metrics();
+    closeTo(after.board - before.board, 30, "the tick that reaches the bottom finishes the schedule", { before, after, point });
+    closeTo(after.page - before.page, 70, "the same tick keeps the leftover on the page", { before, after, point });
+    assert.equal(after.prevented, true, "crossing the bottom cancels the trapped wheel");
 
     await evalJs("board.scrollTop = board.scrollHeight;");
     point = await place("board");
@@ -233,6 +251,15 @@ window.__ready = true;
     closeTo(after.board, 0, "schedule stays at its top edge", { before, after });
     closeTo(after.page - before.page, -90, "up at the top edge scrolls the page", { before, after });
     assert.equal(after.prevented, true, "top edge handoff cancels the trapped wheel");
+
+    await evalJs("board.scrollTop = 20; document.scrollingElement.scrollTop = Math.max(document.scrollingElement.scrollTop, 200);");
+    point = await place("board");
+    before = await metrics();
+    assert.ok(before.page > 80, `page has no room to scroll up ${JSON.stringify(before)}`);
+    await wheel(point.x, point.y, 0, -90);
+    after = await metrics();
+    closeTo(after.board, 0, "the tick that reaches the top finishes the schedule", { before, after });
+    closeTo(after.page - before.page, -70, "the same upward tick keeps the leftover on the page", { before, after });
 
     await evalJs("board.scrollLeft = 0; board.scrollTop = 40;");
     point = await place("board");
@@ -262,7 +289,7 @@ window.__ready = true;
     closeTo(after.front - before.front, 60, "front office row scrolls on its own", { before, after, point });
     closeTo(after.board - before.board, 0, "front office row does not scroll the schedule yet", { before, after });
     closeTo(after.page - before.page, 0, "front office row does not scroll the page yet", { before, after });
-    assert.equal(after.prevented, false);
+    assert.equal(after.prevented, true, "the front office wheel is taken over so it can chain");
 
     await evalJs("front.scrollTop = front.scrollHeight; board.scrollTop = 0;");
     point = await place("front");
@@ -314,6 +341,28 @@ window.__ready = true;
     after = await metrics();
     closeTo(after.shortLeft - before.shortLeft, 90, "sideways wheel still pans a short schedule", { before, after });
     closeTo(after.page - before.page, 0, "sideways wheel on a short schedule does not move the page", { before, after });
+
+    // A run of small trackpad-sized ticks must not drop the one that crosses 5 PM.
+    await evalJs("board.scrollTop = Math.max(0, board.scrollHeight - board.clientHeight - 36); board.scrollLeft = 0;");
+    point = await place("board");
+    before = await metrics();
+    for (let i = 0; i < 8; i++) await wheel(point.x, point.y, 2, 24);
+    after = await metrics();
+    closeTo(after.board, before.boardMax, "a run of small ticks ends at the bottom of the schedule", { before, after, point });
+    closeTo(after.page - before.page, 8 * 24 - 36, "a run of small ticks keeps every leftover pixel on the page", { before, after, point });
+
+    // A wheel the browser will not let us cancel still has to move the page once the schedule is at its edge.
+    await evalJs("board.scrollTop = board.scrollHeight; document.scrollingElement.scrollTop = 120;");
+    before = await metrics();
+    await evalJs(`(() => {
+      const grid = document.getElementById("grid");
+      grid.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: false, deltaY: 30, deltaX: 0 }));
+      grid.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: false, deltaY: 50, deltaX: 0 }));
+    })()`);
+    await delay(50);
+    after = await metrics();
+    closeTo(after.board, before.boardMax, "uncancelable ticks leave the schedule at its bottom", { before, after });
+    closeTo(after.page - before.page, 80, "uncancelable ticks at the bottom still scroll the page", { before, after });
 
     ws.close();
   } finally {
