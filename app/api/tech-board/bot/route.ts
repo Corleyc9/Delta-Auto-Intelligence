@@ -6,7 +6,7 @@ import { parseJobDetail } from "@/app/tech-board/job-detail";
 import { recordSuggestionEvent } from "@/app/tech-board/events";
 import { clampWindowMinutes, dueStartBlocks, marksForIds } from "@/app/tech-board/start-pings";
 import { shopClock } from "@/app/tech-board/shop-time";
-import { suggestionUpdate } from "@/app/tech-board/suggestions";
+import { suggestionArchive, suggestionUpdate } from "@/app/tech-board/suggestions";
 import { sendInstant } from "@/app/tech-board/teams-notify";
 import { claimIdentifixRequest, finishIdentifixRequest, getIdentifixRequest, initializeTechBoard, loadIdentifixRequests, loadJobs, loadLatestUpdates, loadScheduleRequests, loadStartPings, loadSuggestions, loadTechs, recomputeTechBoard, saveStartPings, techBoardDb } from "@/app/tech-board/store";
 import { parseIdentifixResult } from "@/app/tech-board/identifix";
@@ -85,8 +85,20 @@ export async function POST(request: Request) {
   if (String(body.action) === "list-suggestions") {
     const db = await techBoardDb();
     await initializeTechBoard(db);
-    const suggestions = await loadSuggestions(db);
+    // v1.6.44: archived suggestions are left out unless {"includeArchived":true}.
+    const suggestions = await loadSuggestions(db, undefined, body.includeArchived === true);
     return Response.json({ ok: true, suggestions: suggestions.map((item) => ({ id: item.id, who: item.submitter, when: item.createdAt, text: item.text, status: item.status, reply: item.reply })) });
+  }
+  if (String(body.action) === "archive-suggestion") {
+    // v1.6.44: {"action":"archive-suggestion","id":14} hides it; add "archived":false to bring it back (as Done). Keeps the reply, no Teams message.
+    const value = suggestionArchive(body);
+    if ("error" in value) return Response.json({ error: value.error }, { status: 400 });
+    const db = await techBoardDb();
+    await initializeTechBoard(db);
+    const current = (await loadSuggestions(db, undefined, true)).find((item) => item.id === value.id);
+    if (!current) return Response.json({ error: "Suggestion not found" }, { status: 404 });
+    await db.prepare(`UPDATE board_suggestions SET status = ?, updated_at = ? WHERE id = ?`).bind(value.status, new Date().toISOString(), value.id).run();
+    return Response.json({ ok: true, suggestion: { id: value.id, who: current.submitter, when: current.createdAt, text: current.text, status: value.status, reply: current.reply } });
   }
   if (String(body.action) === "set-suggestion") {
     const value = suggestionUpdate(body);
@@ -94,7 +106,7 @@ export async function POST(request: Request) {
     const db = await techBoardDb();
     await initializeTechBoard(db);
     const now = new Date().toISOString();
-    const current = (await loadSuggestions(db)).find((item) => item.id === value.id);
+    const current = (await loadSuggestions(db, undefined, true)).find((item) => item.id === value.id);
     if (!current) return Response.json({ error: "Suggestion not found" }, { status: 404 });
     await db.prepare(`UPDATE board_suggestions SET status = ?, reply = ?, updated_at = ? WHERE id = ?`).bind(value.status, value.reply, now, value.id).run();
     await sendInstant(db, await recordSuggestionEvent(db as never, { change: "update", id: value.id, submitter: current.submitter, source: current.source, text: current.text, status: value.status, reply: value.reply, now }).catch(() => null));

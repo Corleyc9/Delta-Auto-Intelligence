@@ -38,6 +38,7 @@ Times are minutes after 8:00 AM:
 | Ack a schedule request | `{"action":"ack-schedule-request","id":12,"by":"Kody"}` (`done-schedule-request` is the same). Does not move or add a block. |
 | List suggestions | `{"action":"list-suggestions"}` → `{ suggestions: [{ id, who, when, text, status, reply }] }` |
 | Answer a suggestion | `{"action":"set-suggestion","id":4,"status":"Planned","reply":"On the next build"}`. Status is New, Planned, Done, or Declined. The reply shows on that person's `/tech` page. |
+| Archive a suggestion | `{"action":"archive-suggestion","id":4}` hides it from the writer board, `/tech` and `list-suggestions`. Nothing is deleted and the reply is kept. `"archived":false` brings it back as Done. `{"action":"list-suggestions","includeArchived":true}` lists archived ones too. Sends no Teams message. |
 
 **Fields:**
 - `ro` is the board key from "List a day". For an RO with several jobs, each job has its own key, e.g. `18402-J2`.

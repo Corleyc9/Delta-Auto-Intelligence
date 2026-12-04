@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SUGGESTION_CATEGORIES, SUGGESTION_STATUSES, type Suggestion } from "./suggestions";
 
 // Tech Board revisions suggestion box. Writers: submit with a name, see all, set status + reply.
@@ -9,16 +9,35 @@ import { SUGGESTION_CATEGORIES, SUGGESTION_STATUSES, type Suggestion } from "./s
 const STATUS_COLORS: Record<string, string> = { New: "#1786e8", Planned: "#fcb70d", Done: "#8bb63a", Declined: "#6b7280" };
 const when = (value: string) => new Date(value).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Chicago" });
 
-export default function SuggestionBox({ suggestions, mode, onSubmit, onUpdate, busy = false }: {
+const DRAFT_KEY = (mode: string) => `tb-suggest-draft-${mode}`;
+
+export default function SuggestionBox({ suggestions, mode, onSubmit, onUpdate, onArchive, busy = false }: {
   suggestions: Suggestion[]; mode: "writer" | "tech"; busy?: boolean;
   onSubmit: (value: { text: string; category: string; name?: string }) => Promise<unknown>;
   onUpdate?: (value: { id: number; status: string; reply: string }) => Promise<unknown>;
+  onArchive?: (id: number) => Promise<unknown>; // v1.6.44: hide a finished suggestion (writer board only)
 }) {
   const [text, setText] = useState("");
   const [category, setCategory] = useState("");
   const [name, setName] = useState("");
   const [drafts, setDrafts] = useState<Record<number, { status: string; reply: string }>>({});
   const [sent, setSent] = useState("");
+  // v1.6.44: a half-typed suggestion survives a reload, a new build, or a tab sleeping. Cleared once it is sent.
+  const restored = useRef(false);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(DRAFT_KEY(mode)) || "null");
+      if (saved) { setText(String(saved.text ?? "")); setCategory(String(saved.category ?? "")); setName(String(saved.name ?? "")); }
+    } catch { /* no saved draft */ }
+    restored.current = true;
+  }, [mode]);
+  useEffect(() => {
+    if (!restored.current) return;
+    try {
+      if (text || name) window.localStorage.setItem(DRAFT_KEY(mode), JSON.stringify({ text, category, name }));
+      else window.localStorage.removeItem(DRAFT_KEY(mode));
+    } catch { /* storage unavailable */ }
+  }, [mode, text, category, name]);
   return (
     <div className="tb-suggest" aria-label="Tech Board revisions">
       <div className="tb-requests-head"><h3>Tech Board revisions</h3><span className="tb-empty">Suggest a change to the board</span></div>
@@ -48,6 +67,7 @@ export default function SuggestionBox({ suggestions, mode, onSubmit, onUpdate, b
                     <select aria-label="Status" value={draft.status} onChange={(event) => setDrafts({ ...drafts, [item.id]: { ...draft, status: event.target.value } })}>{SUGGESTION_STATUSES.map((status) => <option key={status}>{status}</option>)}</select>
                     <input aria-label="Reply" value={draft.reply} placeholder="Reply (optional)" onChange={(event) => setDrafts({ ...drafts, [item.id]: { ...draft, reply: event.target.value } })} />
                     <button disabled={busy || (draft.status === item.status && draft.reply === item.reply)} onClick={() => onUpdate({ id: item.id, ...draft })}>Save</button>
+                    {onArchive && <button type="button" className="tb-suggest-archive" disabled={busy} title="Hide this suggestion. Nothing is deleted." onClick={() => onArchive(item.id)}>Archive</button>}
                   </div>
                 )}
               </div>

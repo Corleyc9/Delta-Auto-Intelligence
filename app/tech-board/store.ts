@@ -5,7 +5,7 @@ import { ensureEvents, recordTekmetricChanges } from "./events";
 import { sendInstant } from "./teams-notify";
 import { IDENTIFIX_REQUESTS_SQL } from "./identifix-store.ts";
 import { BAYSCAN_ALTER, BAYSCAN_SQL, ensureBayScanJobShape } from "./bayscan-store.ts";
-import { BOARD_SUGGESTIONS_SQL, rowToSuggestion } from "./suggestions";
+import { BOARD_SUGGESTIONS_SQL, rowToSuggestion, suggestionsQuery } from "./suggestions";
 import { BOARD_SCHEDULE_REQUESTS_SQL, rowToScheduleRequest, type ScheduleRequest } from "./schedule-requests";
 import { BoardJob, BoardRepairOrder, DEFAULT_TECHS, ExistingRow, TechCapacity, toTekSchedule, TimeOff, UNASSIGNED, chicagoDate, schedule, Appointment, JobProgress, appointmentMinute, chicagoMinute, parentRoOf } from "./scheduler";
 
@@ -465,10 +465,10 @@ export async function pinRow(db: D1, initials: string) {
 }
 
 // ---- Tech Board revisions suggestion box ----
-export async function loadSuggestions(db: D1, tech?: string) {
-  const rows = tech
-    ? await db.prepare(`SELECT * FROM board_suggestions WHERE submitter_tech = ? ORDER BY id DESC LIMIT 100`).bind(tech).all<Record<string, unknown>>()
-    : await db.prepare(`SELECT * FROM board_suggestions ORDER BY id DESC LIMIT 300`).all<Record<string, unknown>>();
+// v1.6.44: Archived suggestions are hidden by default (writer board, tech page, bot list). includeArchived brings them back.
+export async function loadSuggestions(db: D1, tech?: string, includeArchived = false) {
+  const query = suggestionsQuery(tech, includeArchived);
+  const rows = await db.prepare(query.sql).bind(...query.binds).all<Record<string, unknown>>();
   return rows.results.map(rowToSuggestion);
 }
 export async function addSuggestion(db: D1, value: { text: string; category: string; submitter: string; submitterTech: string | null; source: string }, now: string) {
