@@ -1,10 +1,10 @@
 // v1.6.21: printable Bay Scan report + the file the reader attaches to the existing Tekmetric RO.
 // Workers have no PDF library, so the branded layout is drawn with uncompressed PDF operators.
 import { codeDescription } from "./bayscan-codes.ts";
-import type { BayScan, ScanModule } from "./bayscan.ts";
+import { emptyModuleLabel, moduleDisplayName, type BayScan, type ModuleStatus, type ScanModule } from "./bayscan.ts";
 
 export type ReportCode = { code: string; status: string; description: string };
-export type ReportModule = { name: string; addr: string; codes: ReportCode[] };
+export type ReportModule = { name: string; addr: string; codes: ReportCode[]; status?: ModuleStatus };
 export type BayScanReport = {
   scanId: number; ro: string; customer: string; vehicle: string; vin: string; scannedAt: string; when: string;
   deviceId: string; mileage: string; readiness: string; milOn: boolean; modules: ReportModule[];
@@ -53,7 +53,7 @@ export function reportFilename(ro: string, scannedAt: string, ext: "pdf" | "html
 
 function moduleView(module: ScanModule, context: { vin?: string; vehicle?: string }): ReportModule {
   return {
-    name: module.name || "Module", addr: module.addr || "",
+    name: moduleDisplayName(module), addr: module.addr || "", status: module.status,
     codes: module.codes.map((code) => ({ code: code.code, status: code.status || "stored", description: codeDescription(code.code, code.desc, context) })),
   };
 }
@@ -85,7 +85,7 @@ export function reportLines(report: BayScanReport): string[] {
   if (!report.modules.length) lines.push("No modules were reported.");
   for (const module of report.modules) {
     lines.push(`${module.name}${module.addr ? `  ${module.addr}` : ""}`);
-    if (!module.codes.length) lines.push("  No codes");
+    if (!module.codes.length) lines.push(`  ${emptyModuleLabel(module)}`);
     for (const code of module.codes) lines.push(`  ${code.code}  ${code.status}${code.description ? `  ${code.description}` : ""}`);
   }
   return lines;
@@ -374,6 +374,8 @@ function measureRow(row: TableRow) {
   return PAD * 2 + lines * CELL_LEAD;
 }
 
+const EMPTY_LABELS = new Set(["No codes", "No response", "Not equipped"]);
+
 function buildRows(report: BayScanReport): TableRow[] {
   const descWidth = COL.desc - PAD * 2;
   const moduleWidth = COL.module - PAD * 2;
@@ -388,7 +390,7 @@ function buildRows(report: BayScanReport): TableRow[] {
       rows.push({
         moduleName: name,
         moduleLines: wrapText(name, CELL, true, moduleWidth),
-        addr, code: "", descLines: ["No codes"], status: "", muted: true, firstOfModule: true,
+        addr, code: "", descLines: [emptyModuleLabel(module)], status: "", muted: true, firstOfModule: true,
       });
       continue;
     }
@@ -523,7 +525,7 @@ function drawRow(page: PageBuf, row: TableRow, yBottom: number, alt: boolean) {
   }
   const textColor = row.muted ? MUTED : INK;
   const baseY = y + h - PAD - CELL + 2;
-  const emptyList = row.muted && !row.code && row.descLines[0] !== "No codes";
+  const emptyList = row.muted && !row.code && !EMPTY_LABELS.has(row.descLines[0]);
   if (emptyList) {
     // One message across the row; no interior grid lines.
     page.rect(x + 0.6, y + 0.6, TABLE_W - 1.2, h - 1.2, ROW_MUTED);
@@ -533,11 +535,11 @@ function drawRow(page: PageBuf, row: TableRow, yBottom: number, alt: boolean) {
     page.text(row.moduleLines[0] || "No modules were reported.", x + PAD, baseY, CELL, { color: MUTED });
     return y;
   }
-  if (row.code === "" && row.muted && row.descLines[0] === "No codes") {
+  if (row.code === "" && row.muted && EMPTY_LABELS.has(row.descLines[0])) {
     row.moduleLines.forEach((line, index) => page.text(line, x + PAD, baseY - index * CELL_LEAD, CELL, { bold: true, color: textColor }));
     if (row.addr) page.text(row.addr, x + PAD, baseY - row.moduleLines.length * CELL_LEAD, 7.5, { color: MUTED });
     page.text("-", x + COL.module + PAD, baseY, CELL, { color: MUTED });
-    page.text("No codes", x + COL.module + COL.code + PAD, baseY, CELL, { color: MUTED });
+    page.text(row.descLines[0], x + COL.module + COL.code + PAD, baseY, CELL, { color: MUTED });
     page.text("-", x + COL.module + COL.code + COL.desc + PAD, baseY, CELL, { color: MUTED });
     return y;
   }
@@ -690,7 +692,7 @@ export function reportDocumentHtml(report: BayScanReport, options: RenderReportO
     const addr = moduleAddr(module);
     const name = escapeHtml(moduleLabel(module)) + (addr ? `<div class="addr">${escapeHtml(addr)}</div>` : "");
     if (!module.codes.length) {
-      return `<tr class="muted"><td>${name}</td><td></td><td>No codes</td><td>—</td></tr>`;
+      return `<tr class="muted"><td>${name}</td><td></td><td>${escapeHtml(emptyModuleLabel(module))}</td><td>—</td></tr>`;
     }
     return module.codes.map((code, index) => {
       const style = statusStyle(titleCaseStatus(code.status));
