@@ -67,9 +67,24 @@ export function unmatchedVinLabel(vin: unknown) {
 /** Known OBD status words. Anything else is kept as sent (lowercased) — never collapsed to "stored". */
 export const SCAN_CODE_STATUSES = ["confirmed", "pending", "permanent", "active", "history", "stored"] as const;
 export type ScanCode = { code: string; status: string; desc: string };
-export type ScanModule = { name: string; addr: string; codes: ScanCode[] };
+/**
+ * v1.6.43: what a module did when the Pi asked it. "answered" = it replied (codes may be empty), "no_response" = it never
+ * replied or the Pi marked it silent, "not_equipped" = confirmed absent from this vehicle. "" = a stored scan from before
+ * this field existed (shown as "No codes", the old wording, because nothing says otherwise).
+ */
+export type ModuleStatus = "answered" | "no_response" | "not_equipped" | "";
+export type ScanModule = { name: string; addr: string; codes: ScanCode[]; status?: ModuleStatus };
 export type BayScan = { deviceId: string; vin: string; odometer: number | null; protocol: string; scannedAt: string; battery: number | null;
-  modules: ScanModule[]; milOn: boolean; readinessSummary: string };
+  modules: ScanModule[]; milOn: boolean; readinessSummary: string; discovery?: ScanDiscovery };
+/** v1.6.43: how the Pi found the modules on this vehicle (kept for the report and for debugging a silent module). */
+export type ScanDiscovery = { method: string; ms: number; present: string[]; unlisted: string[] };
+export function parseDiscovery(value: unknown): ScanDiscovery | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const d = value as Record<string, unknown>;
+  const list = (v: unknown) => (Array.isArray(v) ? v : []).slice(0, 80).map((x) => s(x, 20)).filter(Boolean);
+  const ms = Number(d.ms);
+  return { method: s(d.method, 60), ms: Number.isFinite(ms) ? Math.max(0, Math.round(ms)) : 0, present: list(d.present), unlisted: list(d.unlisted) };
+}
 /** One check-in photo stored for a scan, as the board shows it. */
 export type ScanPhotoView = { id: number; attachStatus: string; attachError: string };
 /** Latest Bay Scan attached to an RO, as the ticket drawer shows it. */
@@ -189,6 +204,40 @@ function codeStatus(value: unknown) {
   return raw || "stored";
 }
 
+/** Older Pi builds put " (no response)" on the end of the name of a silent safety module. */
+const NO_ANSWER_NAME = /\s*\(no response\)\s*$/i;
+
+/**
+ * One rule for every place a module is shown. Codes win (a module with codes answered). Then an explicit `status` from the Pi,
+ * then notEquipped / responded flags, then the old "(no response)" name suffix. Only a module that answered with zero codes
+ * is "answered"; a module with no information at all is "" (legacy rows).
+ */
+export function moduleStatus(raw: { status?: unknown; responded?: unknown; notEquipped?: unknown; name?: unknown }, codes: unknown[] = []): ModuleStatus {
+  if (codes.length) return "answered";
+  const word = String(raw.status ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (/^(not_equipped|absent|not_present|not_installed)$/.test(word)) return "not_equipped";
+  if (/^(no_response|silent|no_reply|timeout|no_answer)$/.test(word)) return "no_response";
+  if (/^(answered|responded|ok)$/.test(word)) return "answered";
+  if (raw.notEquipped === true) return "not_equipped";
+  if (raw.responded === false) return "no_response";
+  if (NO_ANSWER_NAME.test(String(raw.name ?? ""))) return "no_response";
+  if (raw.responded === true) return "answered";
+  return "";
+}
+
+/** The words shown for a module that has no codes. Only an answered module reads "No codes". */
+export function emptyModuleLabel(module: { status?: ModuleStatus }): "No response" | "Not equipped" | "No codes" {
+  if (module.status === "no_response") return "No response";
+  if (module.status === "not_equipped") return "Not equipped";
+  return "No codes";
+}
+
+/** Module name for display: the label already says "No response", so drop the old name suffix. */
+export function moduleDisplayName(module: { name: string; status?: ModuleStatus }): string {
+  const name = module.name || "Module";
+  return module.status === "no_response" ? (name.replace(NO_ANSWER_NAME, "") || "Module") : name;
+}
+
 const hexAddr = (value: string) => value.toUpperCase().replace(/[^A-F0-9]/g, "");
 
 function isGenericObd(module: ScanModule) {
@@ -239,14 +288,15 @@ export function parseScan(body: Record<string, unknown>, headerDevice = ""): Bay
       const row = (c && typeof c === "object" ? c : { code: c }) as Record<string, unknown>;
       return { code: normalizeDtcs(row.code)[0] ?? "", status: codeStatus(row.status), desc: s(row.desc ?? row.description, 200) };
     }).filter((c) => c.code);
-    return { name: s(m.name, 60) || "Module", addr: s(m.addr ?? m.address, 20), codes };
+    return { name: s(m.name, 60) || "Module", addr: s(m.addr ?? m.address, 20), codes, status: moduleStatus(m, codes) };
   }));
   const odo = Number(body.odometer); const bat = Number(body.battery);
   const scannedAt = s(body.scannedAt, 40);
   return { deviceId, vin, odometer: body.odometer === undefined || body.odometer === null || !Number.isFinite(odo) ? null : Math.max(0, Math.round(odo)),
     protocol: s(body.protocol, 60), scannedAt: scannedAt && !Number.isNaN(Date.parse(scannedAt)) ? scannedAt : new Date().toISOString(),
     battery: body.battery === undefined || body.battery === null || !Number.isFinite(bat) ? null : Math.max(0, Math.min(100, Math.round(bat))),
-    modules, milOn: Boolean(body.milOn), readinessSummary: formatReadiness(body.readinessSummary ?? body.readiness) };
+    modules, milOn: Boolean(body.milOn), readinessSummary: formatReadiness(body.readinessSummary ?? body.readiness),
+    ...(parseDiscovery(body.discovery) ? { discovery: parseDiscovery(body.discovery) } : {}) };
 }
 
 /** Older rows may predate per-module status / object readiness. Display stays readable either way. */
@@ -259,7 +309,7 @@ export function normalizeStoredScan(value: unknown): BayScan {
       const status = String(row.status || "stored").trim().toLowerCase().slice(0, 40) || "stored";
       return { code: normalizeDtcs(row.code)[0] ?? "", status, desc: s(row.desc || row.description, 200) };
     }).filter((code) => code.code);
-    return { name: s(module.name, 60) || "Module", addr: s(module.addr, 20), codes };
+    return { name: s(module.name, 60) || "Module", addr: s(module.addr, 20), codes, status: moduleStatus(module as Record<string, unknown>, codes) };
   }));
   const odo = Number(raw.odometer);
   return {
@@ -267,6 +317,7 @@ export function normalizeStoredScan(value: unknown): BayScan {
     odometer: raw.odometer === undefined || raw.odometer === null || !Number.isFinite(odo) ? null : Math.max(0, Math.round(odo)),
     protocol: s(raw.protocol, 60), scannedAt: s(raw.scannedAt, 40), battery: raw.battery ?? null,
     modules, milOn: Boolean(raw.milOn), readinessSummary: formatReadiness(raw.readinessSummary ?? raw.readiness),
+    ...(parseDiscovery(raw.discovery) ? { discovery: parseDiscovery(raw.discovery) } : {}),
   };
 }
 
@@ -292,7 +343,7 @@ export function scanNotes(scan: BayScan) {
   const lines = [`${BAYSCAN_LABEL} · Bay Scan ${scan.deviceId} · ${scan.scannedAt}`, `VIN ${validVin(scan.vin) ? scan.vin : "unreadable"}${scan.odometer !== null ? ` · ${scan.odometer} mi` : ""}${scan.protocol ? ` · ${scan.protocol}` : ""} · MIL ${scan.milOn ? "ON" : "off"}`];
   for (const m of scan.modules) lines.push(m.codes.length
     ? `${m.name}${m.addr ? ` (${m.addr})` : ""}: ${m.codes.map((c) => `${c.code} ${c.status}${c.desc ? ` – ${c.desc}` : ""}`).join("; ")}`
-    : `${m.name}${m.addr ? ` (${m.addr})` : ""}: No codes`);
+    : `${moduleDisplayName(m)}${m.addr ? ` (${m.addr})` : ""}: ${emptyModuleLabel(m)}`);
   if (scan.readinessSummary) lines.push(`Readiness: ${scan.readinessSummary}`);
   return lines.join("\n").slice(0, 2000);
 }

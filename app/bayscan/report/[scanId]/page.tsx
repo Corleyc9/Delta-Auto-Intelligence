@@ -1,5 +1,5 @@
 import { getDashboardUser } from "@/app/chatgpt-auth";
-import { tekAttachLabel, type ScanPhotoView } from "@/app/tech-board/bayscan";
+import { emptyModuleLabel, tekAttachLabel, type ScanPhotoView } from "@/app/tech-board/bayscan";
 import { buildReport, type BayScanReport } from "@/app/tech-board/bayscan-report";
 import { getScan, listActivePhotoRequests, listPhotosForScan } from "@/app/tech-board/bayscan-store";
 import { ScanPhotos } from "@/app/tech-board/ScanPhotos";
@@ -56,7 +56,7 @@ function ReportDocument({ report, tek, photos, pending }: { report: BayScanRepor
         <tbody>
           {report.modules.length === 0 && <tr><td colSpan={5}>No modules were reported.</td></tr>}
           {report.modules.map((module) => module.codes.length === 0
-            ? <tr key={`${module.name}-${module.addr}`}><td>{module.name}</td><td>{module.addr || "—"}</td><td colSpan={3}>No codes</td></tr>
+            ? <tr key={`${module.name}-${module.addr}`}><td>{module.name}</td><td>{module.addr || "—"}</td><td colSpan={3}>{emptyModuleLabel(module)}</td></tr>
             : module.codes.map((code, index) => (
               <tr key={`${module.name}-${module.addr}-${code.code}-${code.status}-${index}`}>
                 {index === 0 && <td rowSpan={module.codes.length}>{module.name}</td>}

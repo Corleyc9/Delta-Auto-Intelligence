@@ -5,7 +5,7 @@ import { IdentifixRequestBox } from "./IdentifixPanel";
 import type { IdentifixRequest } from "./identifix";
 import { CHECKIN_LABEL, IDENTIFIX_URL, dtcClipboardText, normalizeDtcs, type Checkin } from "./dtc";
 import { codeDescription } from "./bayscan-codes";
-import { tekAttachLabel, type RoScanView, type ScanModule } from "./bayscan";
+import { emptyModuleLabel, moduleDisplayName, tekAttachLabel, type RoScanView, type ScanModule } from "./bayscan";
 import { ScanPhotos } from "./ScanPhotos";
 
 async function lookup(codes: string[], vehicle: string, setMsg: (value: string) => void) {
@@ -36,13 +36,13 @@ export function ScanModules({ modules, readiness = "", vin = "", vehicle = "" }:
     <div className="tb-scan-mods" data-testid="scan-modules">
       {list.map((module, index) => (
         <div key={`${module.addr}-${module.name}-${index}`} className="tb-scan-mod">
-          <strong>{module.name || "Module"}{module.addr ? ` · ${module.addr}` : ""}</strong>
+          <strong>{moduleDisplayName(module)}{module.addr ? ` · ${module.addr}` : ""}</strong>
           {module.codes.length
             ? <ul>{module.codes.map((code) => {
               const description = codeDescription(code.code, code.desc, { vin, vehicle });
               return <li key={`${code.code}-${code.status}`}><b>{code.code}</b> <span>{code.status}</span>{description ? ` — ${description}` : ""}</li>;
             })}</ul>
-            : <span className="tb-scan-clean">No codes</span>}
+            : <span className={module.status === "no_response" || module.status === "not_equipped" ? "tb-scan-silent" : "tb-scan-clean"} data-testid="scan-module-empty">{emptyModuleLabel(module)}</span>}
         </div>
       ))}
       {readiness ? <p className="tb-scan-ready">Readiness: {readiness}</p> : null}
