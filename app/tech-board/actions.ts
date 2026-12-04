@@ -3,7 +3,7 @@ import { blockRo, boardStart, isLockedJob, ripple, resizePush, snapSameRo, LUNCH
 import { loadCheckins, saveCheckin, initializeTechBoard, loadJobs, loadLatestUpdates, loadPoolRequests, loadSyncedRos, loadTechs, loadTimeOff, pinStatus, recomputeTechBoard, techBoardDb } from "@/app/tech-board/store";
 import { SHARED_TECH_USERNAME, hashPin, newSalt, PIN_ITERATIONS, validPin } from "@/app/lib/tech-session";
 import { APP_VERSION } from "@/app/lib/version";
-import { newSuggestion, suggestionUpdate } from "@/app/tech-board/suggestions";
+import { newSuggestion, suggestionArchive, suggestionUpdate } from "@/app/tech-board/suggestions";
 import { newScheduleRequest, scheduleRequestAck } from "@/app/tech-board/schedule-requests";
 import { addScheduleRequest, addSuggestion, getScheduleRequest, getStartDate, loadScheduleRequests, loadSuggestions, markScheduleRequestDone, setStartDate } from "@/app/tech-board/store";
 import { recordScheduleRequestEvent, recordSuggestionEvent, recordUpdateEvent } from "@/app/tech-board/events";
@@ -83,7 +83,7 @@ const UPDATE_KINDS = ["note", "Need parts", "Wrong part", "Need help", "Waiting 
 
 export type BoardDb = Awaited<ReturnType<typeof techBoardDb>>;
 export const MUTATING_ACTIONS = ["move", "unpin", "update", "resize", "edit", "delete", "add-custom", "timeoff-save", "timeoff-delete",
-  "pool-request", "pool-decide", "suggest-add", "suggest-update", "schedule-request-add", "schedule-request-ack", "pin-set", "pin-clear", "shop-pin-set", "recompute", "set-start-date", "dedupe-front-office", "remove-mirror-blocks", "add-ro", "checkin-set", "identifix-request", "ro-vin-set", "bayscan-attach", "bayscan-dismiss", "bayscan-scan-request"];
+  "pool-request", "pool-decide", "suggest-add", "suggest-update", "suggest-archive", "schedule-request-add", "schedule-request-ack", "pin-set", "pin-clear", "shop-pin-set", "recompute", "set-start-date", "dedupe-front-office", "remove-mirror-blocks", "add-ro", "checkin-set", "identifix-request", "ro-vin-set", "bayscan-attach", "bayscan-dismiss", "bayscan-scan-request"];
 
 /** Log a board change (never includes PINs). */
 async function logChange(db: BoardDb, source: string, actor: string, body: Record<string, unknown>, now: string) {
@@ -313,6 +313,12 @@ async function runBoardAction(db: BoardDb, body: Record<string, unknown> & { act
     const row = await db.prepare(`SELECT text, submitter, source FROM board_suggestions WHERE id = ?`).bind(value.id).first<Record<string, unknown>>();
     if (row) await sendInstant(db, await recordSuggestionEvent(db as never, { change: "update", id: value.id, submitter: String(row.submitter || ""),
       source: String(row.source || "writer"), text: String(row.text || ""), status: value.status, reply: value.reply, now }).catch(() => null));
+    return Response.json(await boardPayload(db, typeof body.laneDate === "string" ? body.laneDate : null));
+  } else if (body.action === "suggest-archive") {
+    // v1.6.44: hide a finished suggestion (or restore it). Keeps the reply, sends no Teams message.
+    const value = suggestionArchive(body);
+    if ("error" in value) return Response.json({ error: value.error }, { status: 400 });
+    await db.prepare(`UPDATE board_suggestions SET status = ?, updated_at = ? WHERE id = ?`).bind(value.status, now, value.id).run();
     return Response.json(await boardPayload(db, typeof body.laneDate === "string" ? body.laneDate : null));
   } else if (body.action === "shop-pin-set") {
     // Writer sets the shared /tech username. Stored as a salted hash only. The value is not logged (logChange drops pin).

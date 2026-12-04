@@ -567,9 +567,42 @@ export default function Home() {
     } catch {
       setAuditDisposition({});
     }
-    const timer = window.setInterval(() => window.location.reload(), 20 * 60 * 1000);
+    // v1.6.44: no more full-page reload every 20 minutes (it wiped open forms, suggestions Kody was typing, drawers and scroll).
+    // Re-fetch the slow-moving numbers as JSON and patch state instead. A failed fetch keeps what is on screen.
+    const timer = window.setInterval(refreshSlowData, 20 * 60 * 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  /** Quiet 20-minute refresh of the slow dashboard data. Never blanks state on an error and never touches forms. */
+  function refreshSlowData() {
+    const json = (url: string) => fetch(url, { cache: "no-store" }).then((response) => response.ok ? response.json() : null).catch(() => null);
+    Promise.all([json("/api/snapshot?period=weekly"), json("/api/snapshot?period=daily"), json("/api/snapshot?period=last_week")]).then(([weekly, daily, lastWeek]) => {
+      if (weekly?.snapshot) setLiveSnapshot(weekly.snapshot);
+      if (daily?.snapshot) setDailySnapshot(daily.snapshot);
+      if (lastWeek?.snapshot) setLastWeekSnapshot(lastWeek.snapshot);
+    });
+    Promise.all([json("/api/service-writers?period=weekly"), json("/api/service-writers?period=daily"), json("/api/service-writers?period=last_week")]).then(([weekly, daily, lastWeek]) => {
+      if (weekly?.snapshot) setWeeklyWriters(weekly.snapshot);
+      if (daily?.snapshot) setDailyWriters(daily.snapshot);
+      if (lastWeek?.snapshot) setLastWeekWriters(lastWeek.snapshot);
+    });
+    json("/api/reader-status").then((payload) => { if (payload?.status) setReaderStatus(payload); });
+    json("/reader-version.json").then((payload) => { if (payload?.buildHash) setReaderRevision(payload); });
+    json("/api/opportunities").then((payload) => {
+      if (!payload) return;
+      setOpportunities(payload.opportunities ?? []);
+      setOpportunitiesCapturedAt(payload.capturedAt ?? null);
+      setOpportunityListDate(payload.listDate ?? null);
+    });
+    json("/api/goal-miss").then((payload) => { if (payload?.snapshot) setGoalMissSnapshot(payload.snapshot); });
+    json("/api/ticket-audits").then((payload) => {
+      if (!payload) return;
+      setTicketAudits(payload.audits ?? []);
+      setTicketAuditDate(payload.reportDate ?? null);
+      setTicketAuditCapturedAt(payload.capturedAt ?? null);
+      setAuditDisposition(payload.dispositions ?? {});
+    });
+  }
 
   async function updateAuditDisposition(roNumber: string, status?: "approved" | "hidden", reasonOverride?: string, hideUntilOverride?: string) {
     let reason = reasonOverride || "";

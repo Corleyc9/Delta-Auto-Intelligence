@@ -562,6 +562,10 @@ export default function TechBoardPanel({ initial, initialOpenRo, mode = "writer"
               <RoPicker ros={board.syncedRos ?? []} value={null} onPick={(item) => { if (item) setAddSlot({ tech: board.unassigned, minute: DIAG_END, ro: item }); }} />
             </div>}
             <span className="tb-version" title="Build version">Build {board.version ?? APP_VERSION}</span>
+            {board.version && board.version !== APP_VERSION && (
+              <button type="button" className="tb-new-version" title="A newer build is live. Reload when you are done typing; nothing reloads by itself."
+                onClick={() => window.location.reload()}>New version {board.version} — reload</button>
+            )}
             <button aria-label="Previous day" disabled={dayIndex <= 0} onClick={() => setDate(board.days[dayIndex - 1])}>‹</button>
             <button onClick={() => setDate(board.today && board.days.includes(board.today) ? board.today : board.days[0])}>Today</button>
             <button aria-label="Next day" disabled={dayIndex >= board.days.length - 1} onClick={() => setDate(board.days[dayIndex + 1])}>›</button>
@@ -675,7 +679,7 @@ export default function TechBoardPanel({ initial, initialOpenRo, mode = "writer"
       </div>
       <p className="tb-footnote">8–10 AM = diag only. 12–1 PM is lunch. Amber = Pre-Set appointment (held at its time). Blue = time off. Times are Central.</p>
       {!techView && <div className="panel tb-requests tb-suggest-panel"><SuggestionBox mode="writer" suggestions={board.suggestions ?? []} busy={busy}
-        onSubmit={(value) => act({ action: "suggest-add", ...value })} onUpdate={(value) => act({ action: "suggest-update", ...value })} /></div>}
+        onSubmit={(value) => act({ action: "suggest-add", ...value })} onUpdate={(value) => act({ action: "suggest-update", ...value })} onArchive={(id) => act({ action: "suggest-archive", id })} /></div>}
       {techView ? <TechScheduleLists board={view} dayStart={dayStart} /> : <RequestsPanel board={view} dayStart={dayStart} limit={dayMinutes} onSave={act} readOnly={Boolean(initial)} />}
       {openJob && <TicketDrawer key={openJob.ro} job={openJob} latest={latest(openJob.ro)} readOnly={Boolean(initial) || techView} detailsOnly={techView} saveError={error} onClose={() => setOpenRo(null)}
         onSave={async (body) => { const ok = await act(body); if (closeBlockDrawer(body.action, ok === true)) setOpenRo(null); return ok; }}
