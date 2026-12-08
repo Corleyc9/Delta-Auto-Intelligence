@@ -1,3 +1,12 @@
+/** Previous Monday–Friday. Saturday and Sunday are not shop days (same rule as the board and the weekly pace). */
+export function previousBusinessDay(today: string) {
+  const cursor = new Date(`${today}T12:00:00Z`);
+  do {
+    cursor.setUTCDate(cursor.getUTCDate() - 1);
+  } while (cursor.getUTCDay() === 0 || cursor.getUTCDay() === 6);
+  return cursor.toISOString().slice(0, 10);
+}
+
 export function businessDaysInclusive(startDate: string, endDate: string) {
   const start = new Date(`${startDate}T12:00:00`);
   const end = new Date(`${endDate}T12:00:00`);

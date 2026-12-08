@@ -133,6 +133,10 @@ test("weekly roll-up uses stored rows and does not split shared tech GP", () => 
   assert.equal(model.daily.days[0].sales, 2500);
   assert.equal(model.daily.days[0].met, false);
   assert.equal(model.breakEven.markerDay, 13);
+  assert.equal(model.breakEven.calendarDay, 8);
+  assert.equal(model.breakEven.paceDay, 8);
+  assert.equal(model.breakEven.pace, 66000 * 8 / 13);
+  assert.equal(model.breakEven.paceStatus, "behind");
   assert.equal(model.breakEven.storedGrossProfit, 1200);
   assert.ok(model.breakEven.missingDays > 0);
   assert.equal(model.breakEven.confirmed, false);

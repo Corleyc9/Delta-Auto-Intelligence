@@ -2,6 +2,7 @@ import { requireApiUser } from "@/app/chatgpt-auth";
 import { handleApi, readJson } from "@/app/lib/api-errors";
 import { dashboardRanges } from "@/app/lib/calendar";
 import { MONTH_DAILY_SNAPSHOT_SQL, collapseDailyRows } from "@/app/lib/daily-sales";
+import { RECENT_SHOP_SNAPSHOTS_SQL, selectStoredSnapshot } from "@/app/lib/snapshot-read";
 import { isEmptyCriticalSnapshot } from "@/app/lib/snapshot-guards";
 import { ensureSchema } from "@/db/ensure-schema";
 import { runtimeEnv } from "@/app/lib/runtime";
@@ -52,36 +53,10 @@ export async function GET(request: Request) {
   // Period lives inside technicians_json, so we still filter in JS — but only
   // the newest few rows. Scanning 100 snapshots on every dashboard load (x3
   // periods) burns D1 free-tier row reads.
-  const rows = await env.DB.prepare(`
-    SELECT start_date, end_date, total_sales, gross_profit, labor_sales,
-           technicians_json, captured_at
-    FROM shop_snapshots
-    ORDER BY captured_at DESC, id DESC
-    LIMIT 15
-  `).all<Record<string, unknown>>();
-
-  const match = rows.results.find((row) => {
-    const stored = JSON.parse(String(row.technicians_json));
-    const period = Array.isArray(stored) ? "weekly" : stored.period || "weekly";
-    return period === requestedPeriod;
-  });
-  if (!match) return Response.json({ snapshot: null });
-  const row = match;
-  const stored = JSON.parse(String(row.technicians_json));
-
-  return Response.json({
-    snapshot: {
-      startDate: row.start_date,
-      endDate: row.end_date,
-      totalSales: row.total_sales,
-      grossProfit: row.gross_profit,
-      laborSales: row.labor_sales,
-      ...(Array.isArray(stored)
-        ? { technicians: stored, totalROs: 0, hoursSold: 0, aro: 0, carCount: 0, period: "weekly" }
-        : stored),
-      capturedAt: row.captured_at,
-    },
-  });
+  const rows = await env.DB.prepare(RECENT_SHOP_SNAPSHOTS_SQL).all<Record<string, unknown>>();
+  const snapshot = selectStoredSnapshot(rows.results ?? [], requestedPeriod);
+  if (!snapshot) return Response.json({ snapshot: null });
+  return Response.json({ snapshot });
   });
 }
 

@@ -5,6 +5,7 @@ import { useDashboard } from "@/app/dashboard-context";
 import GpBand from "@/app/components/GpBand";
 import { money } from "@/app/lib/format";
 import { gpPerHourBand } from "@/app/lib/goals";
+import { verifyQueueGpPerHour } from "@/app/lib/verify-queue";
 import type { TicketAudit, VerificationRecord } from "@/app/lib/types";
 
 export default function VerifyQueueView() {
@@ -23,7 +24,7 @@ export default function VerifyQueueView() {
   } = useDashboard();
   const [notes, setNotes] = useState<Record<number, string>>({});
   const audits = (ticketAudits ?? []) as TicketAudit[];
-  const gpFor = (roNumber: string) => audits.find((audit) => audit.roNumber === roNumber)?.grossProfitPerHour ?? 0;
+  const gpFor = (roNumber: string) => verifyQueueGpPerHour(roNumber, audits);
   const pendingBands = verifyQueue.map((item: { roNumber: string }) => gpPerHourBand(gpFor(item.roNumber)));
   const lowGp = pendingBands.filter((band: string) => band === "low").length;
   const cautionGp = pendingBands.filter((band: string) => band === "caution").length;
