@@ -1,4 +1,4 @@
-// v1.6.45: GP/hr bands ($145 minimum, $175 goal) and the weekly roll-up.
+// v1.6.45: GP/hr bands and the weekly roll-up. v1.6.46 moves the bands to a $150 minimum and a $190 goal.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -16,12 +16,12 @@ test("build is v1.6.45 or later", () => {
 });
 
 test("GP/hr bands use the shared shop targets", () => {
-  assert.equal(GP_PER_HOUR_MINIMUM, 145);
-  assert.equal(GP_PER_HOUR_GOAL, 175);
-  assert.equal(gpPerHourBand(144.99), "low");
-  assert.equal(gpPerHourBand(145), "caution");
-  assert.equal(gpPerHourBand(174.99), "caution");
-  assert.equal(gpPerHourBand(175), "good");
+  assert.equal(GP_PER_HOUR_MINIMUM, 150);
+  assert.equal(GP_PER_HOUR_GOAL, 190);
+  assert.equal(gpPerHourBand(149.99), "low");
+  assert.equal(gpPerHourBand(150), "caution");
+  assert.equal(gpPerHourBand(189.99), "caution");
+  assert.equal(gpPerHourBand(190), "good");
   assert.equal(gpPerHourBand(0), "unavailable");
   assert.equal(gpPerHourBand(null), "unavailable");
   assert.equal(gpPerHourBand(-12), "low");
@@ -50,7 +50,7 @@ test("stored $170 warnings are re-judged before the estimate is sent", () => {
   });
   assert.equal(low.findings.filter((finding) => finding.code === "low-gp-per-hour").length, 1);
   assert.equal(low.findings[0].severity, "critical");
-  assert.match(low.findings[0].detail, /\$145/);
+  assert.match(low.findings[0].detail, /\$150/);
 
   const caution = applyGpPerHourJudgment({
     grossProfitPerHour: 160,
@@ -67,7 +67,7 @@ test("stored $170 warnings are re-judged before the estimate is sent", () => {
   assert.equal(caution.findings[0].severity, "warning");
 
   const good = applyGpPerHourJudgment({
-    grossProfitPerHour: 180,
+    grossProfitPerHour: 190,
     status: "review",
     findings: [{
       code: "low-gp-per-hour",

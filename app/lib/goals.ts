@@ -17,7 +17,7 @@ export const BREAK_EVEN_DAY = shopTargets.breakEvenDay;
 
 export type GpPerHourBand = "low" | "caution" | "good" | "unavailable";
 
-/** Under $145 low, $145 up to the $175 goal caution, $175 and up good. A stored 0 means the rate was not read. */
+/** Under $150 low, $150 up to the $190 goal caution, $190 and up good. A stored 0 means the rate was not read. */
 export function gpPerHourBand(
   value: number | null | undefined,
   options?: { zeroIsMissing?: boolean },
