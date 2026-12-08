@@ -1325,7 +1325,7 @@ body {
 .tb-new-version { font-size: 12px; padding: 4px 8px; border-radius: 6px; border: 1px solid #fcb70d; background: rgba(252,183,13,.15); color: inherit; cursor: pointer; }
 .tb-suggest-archive { opacity: .85; }
 
-/* v1.6.45: GP/hr bands. Minimum $145, goal $175. */
+/* v1.6.46: GP/hr bands. Minimum $150, goal $190. */
 .gp-band { display: inline-flex; align-items: center; width: fit-content; padding: 3px 8px; border-radius: 999px; font-size: 12px; font-weight: 750; line-height: 1.35; }
 .gp-band.low { color: #ffb4ae; background: rgba(224,98,88,.18); }
 .gp-band.caution { color: #f2c16a; background: rgba(242,193,106,.16); }

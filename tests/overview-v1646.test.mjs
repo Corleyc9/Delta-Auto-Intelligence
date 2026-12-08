@@ -17,17 +17,26 @@ test("build is v1.6.46 or later", () => {
   assert.match(APP_VERSION, /^v1\.6\.(4[6-9]|[5-9]\d)$/);
 });
 
-test("verify low-GP count uses the $145 floor", () => {
+test("verify low-GP count uses the $150 floor", () => {
   const count = lowGpBeforeSend(
-    [{ roNumber: "1" }, { roNumber: "2" }, { roNumber: "3" }, { roNumber: "4" }],
+    [
+      { roNumber: "1" },
+      { roNumber: "2" },
+      { roNumber: "3" },
+      { roNumber: "4" },
+      { roNumber: "5" },
+      { roNumber: "6" },
+    ],
     [
       { roNumber: "1", grossProfitPerHour: 118 },
       { roNumber: "2", grossProfitPerHour: 132 },
       { roNumber: "3", grossProfitPerHour: 161 },
       { roNumber: "4", grossProfitPerHour: 188 },
+      { roNumber: "5", grossProfitPerHour: 149.99 },
+      { roNumber: "6", grossProfitPerHour: 150 },
     ],
   );
-  assert.equal(count, 2);
+  assert.equal(count, 3);
   assert.equal(lowGpBeforeSend([{ roNumber: "9" }], []), 0);
 });
 
@@ -148,21 +157,21 @@ test("sales pace follows today or the week, and only colors a miss", () => {
   assert.match(lastWeekMissing.note, /Last week's/);
 });
 
-test("shop GP/hr uses $145 and $175 and stays plain at the goal", () => {
+test("shop GP/hr uses $150 and $190 and stays plain at the goal", () => {
   const caution = shopGpGlance(18699 / 112);
   assert.equal(caution.amountLabel, "$166.96");
   assert.equal(caution.attention, true);
   assert.equal(caution.urgent, false);
-  assert.match(caution.note, /\$175/);
+  assert.match(caution.note, /\$190/);
 
   const low = shopGpGlance(120);
   assert.equal(low.urgent, true);
-  assert.match(low.note, /\$145/);
+  assert.match(low.note, /\$150/);
 
-  const good = shopGpGlance(175);
+  const good = shopGpGlance(190);
   assert.equal(good.attention, false);
   assert.equal(good.urgent, false);
-  assert.match(good.note, /At the \$175 goal/);
+  assert.match(good.note, /At the \$190 goal/);
 
   const missing = shopGpGlance(null);
   assert.equal(missing.amountLabel, "—");

@@ -17,12 +17,12 @@ from shop_targets import (  # noqa: E402
 
 class ShopTargetTests(unittest.TestCase):
     def test_bands_match_the_shared_json(self) -> None:
-        self.assertEqual(GP_PER_HOUR_MINIMUM, 145)
-        self.assertEqual(GP_PER_HOUR_GOAL, 175)
-        self.assertEqual(gp_per_hour_band(144.99), "low")
-        self.assertEqual(gp_per_hour_band(145), "caution")
-        self.assertEqual(gp_per_hour_band(174.99), "caution")
-        self.assertEqual(gp_per_hour_band(175), "good")
+        self.assertEqual(GP_PER_HOUR_MINIMUM, 150)
+        self.assertEqual(GP_PER_HOUR_GOAL, 190)
+        self.assertEqual(gp_per_hour_band(149.99), "low")
+        self.assertEqual(gp_per_hour_band(150), "caution")
+        self.assertEqual(gp_per_hour_band(189.99), "caution")
+        self.assertEqual(gp_per_hour_band(190), "good")
         self.assertEqual(gp_per_hour_band(0), "unavailable")
         self.assertEqual(gp_per_hour_band(None), "unavailable")
         self.assertEqual(gp_per_hour_band(-20), "low")
@@ -30,7 +30,7 @@ class ShopTargetTests(unittest.TestCase):
     def test_causes_skip_missing_hours_and_goal_rate(self) -> None:
         self.assertEqual(gp_per_hour_cause(100, 2), "Low GP per billed hour")
         self.assertEqual(gp_per_hour_cause(160, 2), "GP per hour below goal")
-        self.assertIsNone(gp_per_hour_cause(180, 2))
+        self.assertIsNone(gp_per_hour_cause(190, 2))
         self.assertIsNone(gp_per_hour_cause(100, 0))
 
 

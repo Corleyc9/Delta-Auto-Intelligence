@@ -9,7 +9,7 @@ import {
 import type { Range } from "./types.ts";
 import type { WeeklyRollupModel } from "./weekly-rollup.ts";
 
-/** ROs in the verify queue whose latest ticket audit is under the $145 GP/hr floor. */
+/** ROs in the verify queue whose latest ticket audit is under the $150 GP/hr floor. */
 export function lowGpBeforeSend(
   queue: Array<{ roNumber: string }>,
   audits: Array<{ roNumber: string; grossProfitPerHour?: number | null }>,
@@ -147,7 +147,7 @@ export type ShopGpGlance = {
   urgent: boolean;
 };
 
-/** This week's shop GP/hr. Color is for under $145 (urgent) and under $175 (attention). At the goal stays plain. */
+/** This week's shop GP/hr. Color is for under $150 (urgent) and under $190 (attention). At the goal stays plain. */
 export function shopGpGlance(rate: number | null | undefined): ShopGpGlance {
   const band = gpPerHourBand(rate, { zeroIsMissing: false });
   if (band === "unavailable" || rate == null) {
