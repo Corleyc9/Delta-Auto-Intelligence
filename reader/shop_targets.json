@@ -1,6 +1,6 @@
 {
-  "gpPerHourMinimum": 145,
-  "gpPerHourGoal": 175,
+  "gpPerHourMinimum": 150,
+  "gpPerHourGoal": 190,
   "dailySalesTarget": 3000,
   "monthlyOverhead": 66000,
   "breakEvenDay": 13

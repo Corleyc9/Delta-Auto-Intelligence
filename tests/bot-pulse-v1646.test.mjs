@@ -129,8 +129,8 @@ test("pulse reuses the roll-up pace and does not invent missing days", () => {
     ],
     audits: [
       { roNumber: "4412", grossProfitPerHour: 160 },
-      { roNumber: "4413", grossProfitPerHour: 144.99 },
-      { roNumber: "4418", grossProfitPerHour: 175 },
+      { roNumber: "4413", grossProfitPerHour: 149.99 },
+      { roNumber: "4418", grossProfitPerHour: 190 },
       { roNumber: "4415", grossProfitPerHour: 0 },
       { roNumber: "9999", grossProfitPerHour: 10 },
     ],
@@ -163,7 +163,7 @@ test("pulse reuses the roll-up pace and does not invent missing days", () => {
 
   assert.deepEqual(pulse.verifyQueue.map((item) => item.roNumber), ["4418", "4412", "4413", "4415"]);
   const good = pulse.verifyQueue[0];
-  assert.equal(good.gpPerHour, 175);
+  assert.equal(good.gpPerHour, 190);
   assert.equal(good.band, "good");
   assert.equal(good.writer, "Ava");
   assert.equal(good.estimateTotal, 900);
@@ -174,7 +174,7 @@ test("pulse reuses the roll-up pace and does not invent missing days", () => {
   assert.equal(caution.customer, "Taylor");
   const low = pulse.verifyQueue.find((item) => item.roNumber === "4413");
   assert.equal(low.band, "low");
-  assert.equal(low.gpPerHour, 144.99);
+  assert.equal(low.gpPerHour, 149.99);
   const unread = pulse.verifyQueue.find((item) => item.roNumber === "4415");
   assert.equal(unread.gpPerHour, null);
   assert.equal(unread.band, "not read");
@@ -218,10 +218,10 @@ test("boundary bands, pace after day 13, and unsupported snapshots stay null", (
   const ahead = buildBotPulse({
     today: "2026-12-14",
     week: { start: "2026-12-09", end: "2026-12-15" },
-    records: [record({ roNumber: "145", amount: 10 }), record({ roNumber: "174", amount: 10 })],
+    records: [record({ roNumber: "150", amount: 10 }), record({ roNumber: "189", amount: 10 })],
     audits: [
-      { roNumber: "145", grossProfitPerHour: 145 },
-      { roNumber: "174", grossProfitPerHour: 174.99 },
+      { roNumber: "150", grossProfitPerHour: 150 },
+      { roNumber: "189", grossProfitPerHour: 189.99 },
     ],
     auditsReadable: true,
     weeklySnapshot: {
@@ -243,8 +243,8 @@ test("boundary bands, pace after day 13, and unsupported snapshots stay null", (
     hoursByDate: [{ date: "2026-12-14", hoursSold: 0 }],
     lastBusinessDaySnapshot: { date: "2026-12-14", sales: 1, grossProfit: 1 },
   });
-  assert.equal(ahead.verifyQueue.find((item) => item.roNumber === "145").band, "caution");
-  assert.equal(ahead.verifyQueue.find((item) => item.roNumber === "174").band, "caution");
+  assert.equal(ahead.verifyQueue.find((item) => item.roNumber === "150").band, "caution");
+  assert.equal(ahead.verifyQueue.find((item) => item.roNumber === "189").band, "caution");
   assert.equal(ahead.breakEven.pace, 66000);
   assert.equal(ahead.breakEven.paceDay, 13);
   assert.equal(ahead.breakEven.paceStatus, "ahead");

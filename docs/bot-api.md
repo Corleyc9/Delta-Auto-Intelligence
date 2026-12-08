@@ -71,7 +71,7 @@ See docs/teams-notify.md for what creates events.
 
 The call does not claim jobs, change the board, or talk to Tekmetric. It reads the same stored rows the dashboard already shows. A figure the snapshots do not support is `null` with a `reason`. Nothing is estimated, and the response has no keys, PINs, or Tekmetric links.
 
-`asOf` is today's date in Central time. Bands are the shared shop targets: **low** under $145, **caution** from $145 up to but not including $175, **good** at $175 and up, **not read** when the rate was not stored (a stored 0 counts as not read).
+`asOf` is today's date in Central time. Bands are the shared shop targets: **low** under $150, **caution** from $150 up to but not including $190, **good** at $190 and up, **not read** when the rate was not stored (a stored 0 counts as not read).
 
 | Field | What it is |
 |---|---|
