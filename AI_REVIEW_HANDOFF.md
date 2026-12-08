@@ -28,7 +28,7 @@ This ZIP contains the complete tracked source for the current Delta Auto Intelli
 - ARO goal: $1,000. Calculation: total sales divided by total ROs.
 - Hours/RO goal: 3.00. Calculation: Tekmetric Hours Sold divided by total ROs.
 - GP target: 60%; 58–59.9% acceptable; below 58% red.
-- GP per labor hour: under $145 is low (red), $145 up to but not including $175 is caution (yellow), $175 and up is good (green). The $145 minimum is the rate needed for a 15% net. The previous single threshold was $170. Both numbers live in `reader/shop_targets.json`.
+- GP per labor hour: under $150 is low (red), $150 up to but not including $190 is caution (yellow), $190 and up is good (green). The $150 minimum is the rate needed for a 15% net. The previous single threshold was $170. Both numbers live in `reader/shop_targets.json`.
 - Weekly roll-up daily sales target: $3,000. Monthly overhead: $66,000, marked on calendar day 13. This does not replace the $60,000 weekly sales goal.
 - Diagnostic-test lines are excluded from the GP/hour violation rule, but the overall ticket must still meet the minimum.
 - The reader is intended to refresh every two minutes; ticket auditing may take longer.
