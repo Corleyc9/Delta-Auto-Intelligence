@@ -70,8 +70,8 @@ function asD1(sqlite = new DatabaseSync(":memory:")) {
   return { sqlite, d1 };
 }
 
-test("build is v1.6.46", () => {
-  assert.equal(APP_VERSION, "v1.6.46");
+test("build is v1.6.46 or later", () => {
+  assert.match(APP_VERSION, /^v1\.6\.(4[6-9]|[5-9]\d)$/);
 });
 
 test("previous shop day skips Saturday and Sunday", () => {
