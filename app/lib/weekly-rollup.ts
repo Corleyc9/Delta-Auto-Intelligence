@@ -68,6 +68,10 @@ export type WeeklyRollupModel = {
     progress: number | null;
     storedCoversOverhead: boolean;
     confirmed: boolean;
+    /** Overhead × min(calendar day, marker) / marker. The ramp stops on the marker day. */
+    pace: number;
+    paceDay: number;
+    paceStatus: "ahead" | "behind" | "even" | null;
     note: string;
     calendar: CalendarDay[];
   };
@@ -278,6 +282,15 @@ export function buildWeeklyRollup(input: {
     : null;
   const storedCoversOverhead = storedGrossProfit != null && storedGrossProfit >= MONTHLY_OVERHEAD;
   const confirmed = storedCoversOverhead && missingDays === 0;
+  const paceDay = Math.min(calendarDay, BREAK_EVEN_DAY);
+  const pace = MONTHLY_OVERHEAD * paceDay / BREAK_EVEN_DAY;
+  const paceStatus = storedGrossProfit == null
+    ? null
+    : storedGrossProfit > pace
+      ? "ahead"
+      : storedGrossProfit < pace
+        ? "behind"
+        : "even";
   const breakEvenNote = storedGrossProfit == null
     ? `Break-even progress is unavailable. No daily End of Day gross profit is stored this month. The marker stays on calendar day ${BREAK_EVEN_DAY}.`
     : missingDays
@@ -328,6 +341,9 @@ export function buildWeeklyRollup(input: {
       progress: storedGrossProfit == null ? null : storedGrossProfit / MONTHLY_OVERHEAD,
       storedCoversOverhead,
       confirmed,
+      pace,
+      paceDay,
+      paceStatus,
       note: breakEvenNote,
       calendar,
     },

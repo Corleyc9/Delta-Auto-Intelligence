@@ -64,3 +64,19 @@ No webhook. The assistant polls this feed and posts each event to the **Delta In
 `POST /api/tech-board/bot/events/ack` with `{ "ids": [12, 13] }` marks them posted; they never come back.
 
 See docs/teams-notify.md for what creates events.
+
+## Shop pulse (v1.6.46)
+
+`GET /api/tech-board/bot/pulse` is read-only. Same bearer key (`Authorization: Bearer $TECH_BOARD_BOT_KEY`). A missing key is 503. A wrong key is 401. There is no POST.
+
+The call does not claim jobs, change the board, or talk to Tekmetric. It reads the same stored rows the dashboard already shows. A figure the snapshots do not support is `null` with a `reason`. Nothing is estimated, and the response has no keys, PINs, or Tekmetric links.
+
+`asOf` is today's date in Central time. Bands are the shared shop targets: **low** under $145, **caution** from $145 up to but not including $175, **good** at $175 and up, **not read** when the rate was not stored (a stored 0 counts as not read).
+
+| Field | What it is |
+|---|---|
+| `verifyQueue` | The Verify screen's waiting list (pending only), newest first. Each row: `roNumber`, `customer`, `vehicle`, `writer`, `estimateTotal`, `gpPerHour`, `band`, `enteredQueueAt`. GP/hr is the latest ticket audit for that RO, judged with the same band as the Verify screen. |
+| `breakEven` | Month-to-date gross profit from the daily End of Day snapshots the Weekly roll-up uses. `overhead` is $66,000. `percentCovered` and `remaining` come from that stored gross profit. `markerDay` is 13. `pace` is overhead × min(day, 13) / 13. `paceStatus` is `ahead`, `behind`, or `even`. Days with no snapshot are left out, not filled in. |
+| `lastBusinessDay` | The previous Monday–Friday. `sales`, `grossProfit`, and `versusTarget` (sales minus the $3,000 daily target) are that day's End of Day snapshot. |
+| `shopGpPerHour.weekToDate` | This Wednesday–Tuesday End of Day gross profit ÷ hours sold, when that snapshot is stored. |
+| `shopGpPerHour.monthToDate` | Stored daily gross profit ÷ stored daily hours sold. It stays null when a stored day has no hours. |
