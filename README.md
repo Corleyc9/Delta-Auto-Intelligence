@@ -93,7 +93,7 @@ Reinstall the reader ZIP from the dashboard after this build so the shop PC actu
 
 ## GM dashboard
 
-Overview is an **action board**: Needs Attention, Verify, Problems (aged WIP / critical GP findings), GP flags, then pace (hours, cars, ARO, sales, recovery). Extra Overview widgets (labor, A/R, technician bars, sales trend, Ask Delta AI, webhook event grid) sit under **More metrics**.
+Overview is a four-card glance a GM can read without opening anything else. The Verify queue is the large card when repair orders are waiting on Verified / Send Estimate, and it includes how many of those are under $150 GP/hr. Next to it: month-to-date gross profit against $66,000 overhead with the day-13 marker, sales pace (today against $3,000, or the week against $60,000), and this week's shop GP/hr ($150 floor, $190 goal). Color is only for a figure that needs a look. Needs Attention, aged WIP, GP flags, billed hours, car count, ARO, hours per RO, the recovery grid, labor, A/R, technician bars, the sales trend, webhook signals, and Ask Delta AI stay on that screen under **More stats**, collapsed until opened. Nothing was removed.
 
 GP per labor hour is judged from `reader/shop_targets.json` (also imported by `app/lib/goals.ts`): under $150 is low, $150 up to but not including $190 is caution, and $190 and up is good. The $150 floor is the rate needed for a 15% net. The previous single line was $170. The Verify queue shows that band before **Verified / Send Estimate**. **Weekly**, under More, rolls up writer and tech GP/hr, posted or billed hours, daily sales against a $3,000 target, and progress toward $66,000 of monthly overhead with a marker on calendar day 13. Those figures come only from reader snapshots already in D1. The $60,000 weekly sales goal is unchanged. Margin percent stays 60% target / 58% acceptable.
 
@@ -207,7 +207,7 @@ Do not turn off the shop PC reader after enabling webhooks.
 - Empty critical snapshots are rejected (HTTP 422) instead of wiping last-known state.
 - Sign-in needs are reported per system (`tekmetric_signin_required`, `steer_signin_required`, `napa_signin_required`) without freezing the loop.
 - Default reader cadence is 8 / 20 / 60 minutes (Job Board / full reports / WIP audit). Vehicle-history crawl is overnight Central only.
-- Overview is a GM action board; lower-daily-use screens live under **More**. This month sample is hidden.
+- Overview is four cards a GM can read quickly. The rest of those numbers stay under **More stats** on Overview. Lower-daily-use screens live under **More**. This month sample is hidden.
 - Lazy `CREATE TABLE IF NOT EXISTS` statements from API routes are centralized in `db/ensure-schema.ts` and `drizzle/0001_consolidate_tables.sql`.
 - Tekmetric Custom Integration webhooks persist to D1 (`drizzle/0002_tekmetric_webhooks.sql`) without replacing the reader path.
 - Sanitized parser fixtures live in `reader/tests/fixtures/`.

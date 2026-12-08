@@ -1,4 +1,4 @@
-// v1.6.45: GP/hr bands and the weekly roll-up. The bands are a $150 minimum and a $190 goal.
+// v1.6.45: GP/hr bands and the weekly roll-up. v1.6.46 moves the bands to a $150 minimum and a $190 goal.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
