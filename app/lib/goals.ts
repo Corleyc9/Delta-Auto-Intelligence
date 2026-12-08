@@ -1,3 +1,5 @@
+import shopTargets from "../../reader/shop_targets.json" with { type: "json" };
+
 export const WEEKLY_SALES_GOAL = 60000;
 export const WEEKLY_HOURS_SOLD_GOAL = 175;
 export const WEEKLY_CAR_GOAL = 60;
@@ -5,7 +7,28 @@ export const ARO_GOAL = 1000;
 export const HOURS_PER_RO_GOAL = 3;
 export const GP_TARGET_PERCENT = 60;
 export const GP_ACCEPTABLE_PERCENT = 58;
-export const WIP_GP_PER_HOUR_MINIMUM = 170;
+
+/** GP/hr, daily sales, and overhead. The only copy is reader/shop_targets.json (the Windows reader loads it too). */
+export const GP_PER_HOUR_MINIMUM = shopTargets.gpPerHourMinimum;
+export const GP_PER_HOUR_GOAL = shopTargets.gpPerHourGoal;
+export const DAILY_SALES_TARGET = shopTargets.dailySalesTarget;
+export const MONTHLY_OVERHEAD = shopTargets.monthlyOverhead;
+export const BREAK_EVEN_DAY = shopTargets.breakEvenDay;
+
+export type GpPerHourBand = "low" | "caution" | "good" | "unavailable";
+
+/** Under $145 low, $145 up to the $175 goal caution, $175 and up good. A stored 0 means the rate was not read. */
+export function gpPerHourBand(
+  value: number | null | undefined,
+  options?: { zeroIsMissing?: boolean },
+): GpPerHourBand {
+  const zeroIsMissing = options?.zeroIsMissing !== false;
+  if (value == null || !Number.isFinite(value)) return "unavailable";
+  if (zeroIsMissing && value === 0) return "unavailable";
+  if (value < GP_PER_HOUR_MINIMUM) return "low";
+  if (value < GP_PER_HOUR_GOAL) return "caution";
+  return "good";
+}
 
 export function technicianWeeklyTarget(name: string): number {
   const lower = name.toLowerCase();

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useDashboard } from "@/app/dashboard-context";
 import Icon from "../Icon";
 import { money, relativeTime } from "@/app/lib/format";
+import { GP_PER_HOUR_MINIMUM, gpPerHourBand } from "@/app/lib/goals";
 import type { TekmetricLiveSignal } from "@/app/lib/types";
 
 export default function OverviewView() {
@@ -52,6 +53,7 @@ export default function OverviewView() {
     activeSoldHours,
     activeSoldHourRos,
     verifyQueue,
+    ticketAudits,
     laborSales,
     chartPoints,
     askAI,
@@ -79,6 +81,10 @@ export default function OverviewView() {
   ).length;
   const problemCount = Number(criticalJobs || 0) + Number(warningJobs || 0) + Number(auditCritical || 0);
   const gpOffTarget = gpPercent < 60;
+  const lowGpBeforeSend = (verifyQueue || []).filter((item: { roNumber: string }) => {
+    const audit = (ticketAudits || []).find((entry: { roNumber: string; grossProfitPerHour?: number }) => entry.roNumber === item.roNumber);
+    return gpPerHourBand(audit?.grossProfitPerHour) === "low";
+  }).length;
 
   return (
     <>
@@ -107,7 +113,7 @@ export default function OverviewView() {
           >
             <p>Verify</p>
             <strong>{verifyQueue.length}</strong>
-            <small>{verifyQueue.length ? "Open Verify Queue" : "All caught up"} · Estimates + WIP</small>
+            <small>{verifyQueue.length ? "Open Verify Queue" : "All caught up"}{lowGpBeforeSend ? ` · ${lowGpBeforeSend} under ${money.format(GP_PER_HOUR_MINIMUM)} GP/hr` : ""} · Estimates + WIP</small>
           </article>
           <article
             className={`action-card ${problemCount ? "action-alert" : "action-ok"}`}

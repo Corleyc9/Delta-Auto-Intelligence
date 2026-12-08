@@ -1,7 +1,9 @@
 "use client";
 
 import { useDashboard } from "@/app/dashboard-context";
+import GpBand from "@/app/components/GpBand";
 import { money } from "@/app/lib/format";
+import { GP_PER_HOUR_GOAL, GP_PER_HOUR_MINIMUM } from "@/app/lib/goals";
 
 export default function GoalMissView() {
   const {
@@ -35,7 +37,7 @@ export default function GoalMissView() {
                 <article><small>Labor GP</small><strong>{goalTotals.laborSales ? `${(goalTotals.laborProfit / goalTotals.laborSales * 100).toFixed(1)}%` : "Not read"}</strong><span>{goalTotals.laborSales ? `${money.format(goalTotals.laborProfit)} profit on ${money.format(goalTotals.laborSales)}` : "New reader data required"}</span></article>
                 <article className="danger"><small>Parts profit gap</small><strong>{money.format(goalTotals.partsGap)}</strong><span>Gap to 40% parts GP minimum</span></article>
               </div>
-              <div className="audit-note"><strong>How to read this</strong><span>Tickets are ranked by missing parts profit first, using 40% as the current parts GP minimum. Overall GP uses the 60% shop target and labor uses a 60% minimum. “Not read” means the installed Windows reader must be updated before that breakdown is available.</span></div>
+              <div className="audit-note"><strong>How to read this</strong><span>{`Tickets are ranked by missing parts profit first, using 40% as the current parts GP minimum. Overall GP uses the 60% shop target and labor uses a 60% minimum. GP/hr under $${GP_PER_HOUR_MINIMUM} is low, $${GP_PER_HOUR_MINIMUM} up to the $${GP_PER_HOUR_GOAL} goal is caution, and $${GP_PER_HOUR_GOAL} and up is good. “Not read” means the installed Windows reader must be updated before that breakdown is available.`}</span></div>
               <div className="audit-toolbar"><div className="lead-tabs">
                 {([['controllable', 'Controllable'], ['exceptions', 'Legitimate exceptions'], ['all', 'All visible'], ['hidden', 'Hidden']] as const).map(([value, label]) => (
                   <button key={value} className={goalView === value ? "active" : ""} onClick={() => setGoalView(value)}>{label}<span>{value === 'hidden' ? goalTickets.filter((ticket) => hiddenGoalTicket(ticket.roNumber)).length : value === 'controllable' ? goalTickets.filter((ticket) => ticket.controllable && !hiddenGoalTicket(ticket.roNumber)).length : value === 'exceptions' ? goalTickets.filter((ticket) => !ticket.controllable && !hiddenGoalTicket(ticket.roNumber)).length : goalTickets.filter((ticket) => !hiddenGoalTicket(ticket.roNumber)).length}</span></button>
@@ -50,7 +52,7 @@ export default function GoalMissView() {
                       <span><small>Total sales</small><strong>{money.format(ticket.sales)}</strong><em>{ticket.grossProfitPercent.toFixed(1)}% overall GP</em></span>
                       <span className={ticket.partsProfitGap > 0 ? "impact" : ""}><small>Parts GP</small><strong>{ticket.partsSales > 0 ? `${ticket.partsGpPercent.toFixed(1)}%` : "Not read"}</strong><em>{ticket.partsSales > 0 ? `${money.format(ticket.partsProfit)} profit · ${money.format(ticket.partsCost)} cost` : "reader update required"}</em></span>
                       <span><small>Labor GP</small><strong>{ticket.laborSales > 0 ? `${ticket.laborGpPercent.toFixed(1)}%` : "Not read"}</strong><em>{ticket.laborSales > 0 ? `${money.format(ticket.laborProfit)} profit` : "reader update required"}</em></span>
-                      <span><small>Overall GP</small><strong>{money.format(ticket.grossProfit)}</strong><em>{ticket.hasHourDetail ? `${money.format(ticket.grossProfitPerHour)} per hour` : "GP/hour unavailable"}</em></span>
+                      <span><small>Overall GP</small><strong>{money.format(ticket.grossProfit)}</strong><em>{ticket.hasHourDetail ? <GpBand value={ticket.grossProfitPerHour} /> : "GP/hour unavailable"}</em></span>
                       <span className="impact"><small>Parts profit loss</small><strong>{ticket.partsSales > 0 ? money.format(ticket.partsProfitGap) : "—"}</strong><em>{ticket.partsSales > 0 ? "gap to 40% minimum" : "waiting for breakdown"}</em></span>
                     </div>
                     <div className="goal-accountability"><span><small>Service writer</small><strong>{ticket.serviceWriter}</strong></span><span><small>Technician(s)</small><strong>{ticket.technicians.join(", ") || "Not assigned"}</strong></span><span><small>Root cause</small><strong>{ticket.rootCauses.join(" · ") || (ticket.dataComplete ? "No cause classified" : "Profitability data incomplete")}</strong></span></div>

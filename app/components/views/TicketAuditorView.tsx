@@ -1,6 +1,8 @@
 "use client";
 
 import { useDashboard } from "@/app/dashboard-context";
+import GpBand from "@/app/components/GpBand";
+import { GP_ACCEPTABLE_PERCENT, GP_PER_HOUR_GOAL, GP_PER_HOUR_MINIMUM, GP_TARGET_PERCENT } from "@/app/lib/goals";
 
 export default function TicketAuditorView() {
   const {
@@ -40,7 +42,7 @@ export default function TicketAuditorView() {
             </div>
             <div className="audit-note">
               <strong>How to read this page</strong>
-              <span>Overall GP/hr must be at least $170. Diagnostic-test lines do not trigger the GP/hr rule. Overall GP under 58% is red; 58–59.9% is acceptable; 60% is the target. Mark intentional exceptions Okay or Hide them.</span>
+              <span>{`GP/hr under $${GP_PER_HOUR_MINIMUM} is low (red) and is flagged before the estimate is sent. $${GP_PER_HOUR_MINIMUM} up to but not including $${GP_PER_HOUR_GOAL} is caution (yellow). $${GP_PER_HOUR_GOAL} and up is good (green). Diagnostic-test lines do not trigger the GP/hr rule. Overall GP under ${GP_ACCEPTABLE_PERCENT}% is red; ${GP_ACCEPTABLE_PERCENT}–${(GP_TARGET_PERCENT - 0.1).toFixed(1)}% is acceptable; ${GP_TARGET_PERCENT}% is the target. Mark intentional exceptions Okay or Hide them.`}</span>
             </div>
             <div className="audit-toolbar">
               <div className="lead-tabs">
@@ -61,7 +63,7 @@ export default function TicketAuditorView() {
                     <div><small>Service writer</small><strong>{audit.serviceWriter}</strong></div>
                     <div className="audit-margins">
                       <span><small>Overall GP</small><b>{audit.grossProfitPercent ? `${audit.grossProfitPercent.toFixed(1)}%` : "Not read"}</b></span>
-                      <span><small>GP / hour</small><b>{audit.grossProfitPerHour ? `$${audit.grossProfitPerHour.toFixed(2)}` : "Not read"}</b></span>
+                      <span><small>GP / hour</small><b><GpBand value={audit.grossProfitPerHour} /></b></span>
                       <span><small>Labor GP</small><b>{audit.laborGpPercent ? `${audit.laborGpPercent.toFixed(1)}%` : "Not read"}</b></span>
                       <span><small>Parts GP</small><b>{audit.partsGpPercent ? `${audit.partsGpPercent.toFixed(1)}%` : "Not read"}</b></span>
                     </div>

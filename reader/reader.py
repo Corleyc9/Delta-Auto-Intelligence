@@ -53,6 +53,7 @@ from parsers.tekmetric_label import (
     repair_order_page_url,
     resolve_verify_label,
 )
+from shop_targets import GP_PER_HOUR_GOAL, GP_PER_HOUR_MINIMUM, gp_per_hour_band, gp_per_hour_cause
 from version import READER_BUILD_HASH, READER_REVISION, READER_VERSION
 
 HTTP = requests.Session()
@@ -1277,8 +1278,9 @@ def extract_profit_details_goal_tickets(context, report_page) -> list[dict]:
             causes = []
             if gross_profit_percent < 60:
                 causes.append("Low overall margin")
-            if gp_per_hour and gp_per_hour < 170:
-                causes.append("Low GP per billed hour")
+            gp_hour_cause = gp_per_hour_cause(gp_per_hour, 1 if gp_per_hour else 0)
+            if gp_hour_cause:
+                causes.append(gp_hour_cause)
             if sales and sales < 1000:
                 causes.append("Low ARO ticket")
             if hours and hours < 3:
@@ -1395,7 +1397,8 @@ def extract_goal_miss_tickets(context, config: Config, start_date, end_date) -> 
                 ) if re.search(pattern, combined)), "")
                 causes = []
                 if gp_percent < 60: causes.append("Low overall margin")
-                if gp_per_hour < 170 and hours > 0: causes.append("Low GP per billed hour")
+                gp_hour_cause = gp_per_hour_cause(gp_per_hour, hours)
+                if gp_hour_cause: causes.append(gp_hour_cause)
                 if sales < 1000: causes.append("Low ARO ticket")
                 if hours < 3: causes.append("Too few sold hours")
                 if indexes["parts_gp"] is not None and parts_gp < 40: causes.append("Low parts margin")
@@ -1475,6 +1478,22 @@ def audit_finding(code: str, severity: str, title: str, detail: str, impact: flo
         "detail": detail,
         "estimatedImpact": max(0, round(impact, 2)),
     }
+
+
+def append_gp_per_hour_finding(findings: list[dict], gp_per_hour: float) -> None:
+    """Flag GP/hr before an estimate is sent. Bands come from shop_targets.json."""
+    band = gp_per_hour_band(gp_per_hour)
+    if band == "low":
+        findings.append(audit_finding(
+            "low-gp-per-hour", "critical", f"GP per hour is ${gp_per_hour:.2f}",
+            f"Below the ${GP_PER_HOUR_MINIMUM:.0f} minimum needed for a 15% net. "
+            "Review billed time, labor rate, parts margin, and discounts before sending the estimate.",
+        ))
+    elif band == "caution":
+        findings.append(audit_finding(
+            "gp-per-hour-caution", "warning", f"GP per hour is ${gp_per_hour:.2f}",
+            f"Between the ${GP_PER_HOUR_MINIMUM:.0f} minimum and the ${GP_PER_HOUR_GOAL:.0f} goal.",
+        ))
 
 
 def profitability_modal_text(page: Page) -> str:
@@ -1620,10 +1639,10 @@ def diagnostic_or_tow_only(page: Page) -> bool:
 
 
 def audit_wip_tickets(context, config: Config, repair_orders: list[dict]) -> int:
-    """Open and audit every current Work-in-Progress RO, regardless of age."""
+    """Open estimates and work-in-progress ROs so GP/hr is known before an estimate is sent."""
     wip_items = [
         item for item in repair_orders
-        if item.get("section") == "work-in-progress"
+        if item.get("section") in {"work-in-progress", "estimates"}
     ]
     audits: list[dict] = []
     page = context.new_page()
@@ -1642,7 +1661,7 @@ def audit_wip_tickets(context, config: Config, repair_orders: list[dict]) -> int
                 if "/estimate" not in url:
                     url = url.rstrip("/") + "/estimate"
                 try:
-                    log(f"Auditing WIP RO#{item['roNumber']} ({position}/{len(wip_items)})")
+                    log(f"Auditing {item.get('section', 'open')} RO#{item['roNumber']} ({position}/{len(wip_items)})")
                     page.goto(url, wait_until="domcontentloaded", timeout=60000)
                     page.wait_for_timeout(1800)
                     estimate_text = page.locator("body").inner_text()
@@ -1683,9 +1702,7 @@ def audit_wip_tickets(context, config: Config, repair_orders: list[dict]) -> int
             if labor_gp and labor_gp < 60:
                 findings.append(audit_finding("low-labor-gp", "warning", f"Labor GP is {labor_gp:.1f}%",
                     "Review labor rate, billed hours, technician cost, and discounts."))
-            if gp_per_hour and gp_per_hour < 170:
-                findings.append(audit_finding("low-gp-per-hour", "warning", f"GP per hour is ${gp_per_hour:.2f}",
-                    "Below the $170 target. Review billed time, labor rate, parts margin, and discounts."))
+            append_gp_per_hour_finding(findings, gp_per_hour)
             # Review heuristics are deliberately phrased as recommendations, not proven errors.
             if re.search(r"\bParts\b", profit_text) and not re.search(r"\bLabor\b", profit_text):
                 findings.append(audit_finding("possible-missed-labor", "review", "Possible missed labor",
@@ -3344,12 +3361,13 @@ def sync_job_board(context, config: Config, run_ticket_audit: bool = False) -> i
             log(f"Warranty claim sync failed: {warranty_exc}")
         if run_ticket_audit:
             try:
-                wip_total = sum(1 for item in repair_orders if item.get("section") == "work-in-progress")
+                open_sections = {"work-in-progress", "estimates"}
+                wip_total = sum(1 for item in repair_orders if item.get("section") in open_sections)
                 wip_links = sum(1 for item in repair_orders
-                    if item.get("section") == "work-in-progress" and item.get("detailUrl"))
-                log(f"WIP link check: {wip_links} of {wip_total} tickets have an openable Tekmetric URL")
+                    if item.get("section") in open_sections and item.get("detailUrl"))
+                log(f"Open-ticket link check: {wip_links} of {wip_total} estimates and WIP tickets have an openable Tekmetric URL")
                 audit_count = audit_wip_tickets(context, config, repair_orders)
-                log(f"Audited {audit_count} current Work-in-Progress repair orders")
+                log(f"Audited {audit_count} open estimates and work-in-progress repair orders")
             except Exception as audit_exc:
                 log(f"Daily ticket audit failed: {audit_exc}")
         return len(collected)
