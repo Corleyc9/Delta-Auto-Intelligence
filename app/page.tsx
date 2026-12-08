@@ -3,7 +3,10 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import PayrollPanel from "./payroll/PayrollPanel";
 import { businessDaysInclusive, dashboardRanges } from "./lib/calendar";
-import { SAMPLE_RANGE_DATA, WEEKLY_CAR_GOAL, WEEKLY_HOURS_SOLD_GOAL, WEEKLY_SALES_GOAL, ARO_GOAL, HOURS_PER_RO_GOAL, technicianWeeklyTarget } from "./lib/goals";
+import { SAMPLE_RANGE_DATA, WEEKLY_CAR_GOAL, WEEKLY_HOURS_SOLD_GOAL, WEEKLY_SALES_GOAL, ARO_GOAL, HOURS_PER_RO_GOAL, GP_PER_HOUR_GOAL, GP_TARGET_PERCENT, technicianWeeklyTarget } from "./lib/goals";
+import { applyGpPerHourJudgment, replaceGpPerHourCause } from "./lib/gp-hour";
+import type { DailySalesDay } from "./lib/daily-sales";
+import { buildWeeklyRollup } from "./lib/weekly-rollup";
 import type {
   AuditDisposition,
   DeltaAiAudit,
@@ -43,6 +46,7 @@ import LeadsView from "./components/views/LeadsView";
 import WritersView from "./components/views/WritersView";
 import ScheduleHistoryView from "./components/views/ScheduleHistoryView";
 import LotWalkView from "./components/views/LotWalkView";
+import WeeklyRollupView from "./components/views/WeeklyRollupView";
 import TechBoardPanel from "./tech-board/TechBoardPanel";
 import { DashboardContext } from "./dashboard-context";
 
@@ -64,6 +68,7 @@ export default function Home() {
   const [nav, setNav] = useState("Overview");
   const [liveSnapshot, setLiveSnapshot] = useState<LiveSnapshot | null>(null);
   const [dailySnapshot, setDailySnapshot] = useState<LiveSnapshot | null>(null);
+  const [dailySalesDays, setDailySalesDays] = useState<DailySalesDay[]>([]);
   const [lastWeekSnapshot, setLastWeekSnapshot] = useState<LiveSnapshot | null>(null);
   const [readerCredentials, setReaderCredentials] = useState<ReaderCredentials | null>(null);
   const [credentialError, setCredentialError] = useState("");
@@ -309,11 +314,13 @@ export default function Home() {
       fetch("/api/snapshot?period=weekly").then((response) => response.ok ? response.json() : null),
       fetch("/api/snapshot?period=daily").then((response) => response.ok ? response.json() : null),
       fetch("/api/snapshot?period=last_week").then((response) => response.ok ? response.json() : null),
+      fetch("/api/snapshot?scope=month").then((response) => response.ok ? response.json() : null),
     ])
-      .then(([weekly, daily, lastWeek]) => {
+      .then(([weekly, daily, lastWeek, month]) => {
         setLiveSnapshot(weekly?.snapshot ?? null);
         setDailySnapshot(daily?.snapshot ?? null);
         setLastWeekSnapshot(lastWeek?.snapshot ?? null);
+        if (Array.isArray(month?.days)) setDailySalesDays(month.days);
       })
       .catch(() => {
         setLiveSnapshot(null);
@@ -576,10 +583,11 @@ export default function Home() {
   /** Quiet 20-minute refresh of the slow dashboard data. Never blanks state on an error and never touches forms. */
   function refreshSlowData() {
     const json = (url: string) => fetch(url, { cache: "no-store" }).then((response) => response.ok ? response.json() : null).catch(() => null);
-    Promise.all([json("/api/snapshot?period=weekly"), json("/api/snapshot?period=daily"), json("/api/snapshot?period=last_week")]).then(([weekly, daily, lastWeek]) => {
+    Promise.all([json("/api/snapshot?period=weekly"), json("/api/snapshot?period=daily"), json("/api/snapshot?period=last_week"), json("/api/snapshot?scope=month")]).then(([weekly, daily, lastWeek, month]) => {
       if (weekly?.snapshot) setLiveSnapshot(weekly.snapshot);
       if (daily?.snapshot) setDailySnapshot(daily.snapshot);
       if (lastWeek?.snapshot) setLastWeekSnapshot(lastWeek.snapshot);
+      if (Array.isArray(month?.days)) setDailySalesDays(month.days);
     });
     Promise.all([json("/api/service-writers?period=weekly"), json("/api/service-writers?period=daily"), json("/api/service-writers?period=last_week")]).then(([weekly, daily, lastWeek]) => {
       if (weekly?.snapshot) setWeeklyWriters(weekly.snapshot);
@@ -693,13 +701,14 @@ export default function Home() {
       ["production", "parts", "authorization", "attention"].includes(item.category)
     )
   ).length;
-  const auditFindings = ticketAudits.flatMap((audit) => audit.findings);
+  const judgedTicketAudits = ticketAudits.map(applyGpPerHourJudgment);
+  const auditFindings = judgedTicketAudits.flatMap((audit) => audit.findings);
   const auditCritical = auditFindings.filter((finding) => finding.severity === "critical").length;
   const auditWarnings = auditFindings.filter((finding) => finding.severity === "warning").length;
   const auditReviews = auditFindings.filter((finding) => finding.severity === "review").length;
   const auditIsGood = (audit: TicketAudit) => !audit.findings.length || auditDisposition[audit.roNumber]?.status === "approved";
   const auditIsHidden = (audit: TicketAudit) => auditDisposition[audit.roNumber]?.status === "hidden";
-  const visibleTicketAudits = ticketAudits.filter((audit) => {
+  const visibleTicketAudits = judgedTicketAudits.filter((audit) => {
     if (auditFilter === "hidden") return auditIsHidden(audit);
     if (auditIsHidden(audit)) return false;
     if (auditFilter === "good") return auditIsGood(audit);
@@ -715,12 +724,14 @@ export default function Home() {
     const targetSales = Math.max(ticket.sales, 1000);
     const hasHourDetail = ticket.hoursSold > 0 && ticket.grossProfitPerHour > 0;
     const targetHours = hasHourDetail ? Math.max(ticket.hoursSold, 3) : ticket.hoursSold;
-    const targetGp = Math.max(ticket.grossProfit, targetSales * 0.6, hasHourDetail ? targetHours * 170 : 0);
+    const gpTargetRate = GP_TARGET_PERCENT / 100;
+    const targetGp = Math.max(ticket.grossProfit, targetSales * gpTargetRate, hasHourDetail ? targetHours * GP_PER_HOUR_GOAL : 0);
     return {
       ...ticket,
+      rootCauses: replaceGpPerHourCause(ticket.rootCauses || [], ticket.grossProfitPerHour, ticket.hoursSold),
       laborSales, laborProfit, partsSales, partsCost, partsProfit,
-      lostGpAt60: Math.max(ticket.sales * 0.6 - ticket.grossProfit, 0),
-      lostGpAt170: hasHourDetail ? Math.max(ticket.hoursSold * 170 - ticket.grossProfit, 0) : 0,
+      lostGpAt60: Math.max(ticket.sales * gpTargetRate - ticket.grossProfit, 0),
+      lostGpAtGoal: hasHourDetail ? Math.max(ticket.hoursSold * GP_PER_HOUR_GOAL - ticket.grossProfit, 0) : 0,
       partsProfitGap: partsSales > 0 ? Math.max(partsSales * 0.4 - partsProfit, 0) : 0,
       laborProfitGap: laborSales > 0 ? Math.max(laborSales * 0.6 - laborProfit, 0) : 0,
       salesShort: Math.max(1000 - ticket.sales, 0),
@@ -753,6 +764,20 @@ export default function Home() {
     laborSales: total.laborSales + ticket.laborSales,
     laborProfit: total.laborProfit + ticket.laborProfit,
   }), { sales: 0, gp: 0, hours: 0, recoverableGp: 0, targetSales: 0, targetHours: 0, partsSales: 0, partsProfit: 0, partsGap: 0, laborSales: 0, laborProfit: 0 });
+  const weeklyRollup = buildWeeklyRollup({
+    weekStart: validWeeklySnapshot?.startDate ?? null,
+    weekEnd: validWeeklySnapshot?.endDate ?? null,
+    shopSales: validWeeklySnapshot ? validWeeklySnapshot.totalSales : null,
+    shopGrossProfit: validWeeklySnapshot ? validWeeklySnapshot.grossProfit : null,
+    shopHoursSold: validWeeklySnapshot ? validWeeklySnapshot.hoursSold : null,
+    technicians: validWeeklySnapshot?.technicians ?? null,
+    goalMiss: goalMissSnapshot,
+    dailyDays: dailySalesDays,
+    todaySnapshot: validDailySnapshot
+      ? { date: validDailySnapshot.startDate, sales: validDailySnapshot.totalSales, grossProfit: validDailySnapshot.grossProfit }
+      : null,
+    today: expectedRanges.today,
+  });
 
   const chartPoints = useMemo(() => {
     const max = Math.max(...data.trend);
@@ -1174,7 +1199,8 @@ export default function Home() {
       setJobWriter,
       jobSearch,
       setJobSearch,
-      ticketAudits,
+      ticketAudits: judgedTicketAudits,
+      weeklyRollup,
       setTicketAudits,
       deltaAiAudits,
       setDeltaAiAudits,
@@ -1324,6 +1350,8 @@ export default function Home() {
           <PayrollPanel weekly={liveSnapshot} lastWeek={lastWeekSnapshot} weeklyWriters={weeklyWriters} lastWeekWriters={lastWeekWriters} />
         ) : nav === "Verify Queue" ? (
           <VerifyQueueView />
+        ) : nav === "Weekly" ? (
+          <WeeklyRollupView />
         ) : nav === "Goal Miss" ? (
           <GoalMissView />
         ) : nav === "Warranty Claims" ? (

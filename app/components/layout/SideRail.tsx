@@ -10,6 +10,7 @@ export const PRIMARY_NAV: Array<[string, string]> = [
 ];
 
 export const MORE_NAV: Array<[string, string, string]> = [
+  ["Weekly", "Weekly", "shop"],
   ["Goal Miss", "Goal Miss", "shop"],
   ["Ticket Auditor", "WIP Audit", "shop"],
   ["Warranty Claims", "Warranty", "shop"],
@@ -64,7 +65,7 @@ export default function SideRail({
         aria-expanded={moreOpen}
         aria-controls="rail-more-items"
         aria-label="More"
-        title="Lot Walk, Goal Miss, writers, payroll, and other tools"
+        title="Weekly roll-up, Lot Walk, Goal Miss, writers, payroll, and other tools"
         onClick={() => setMoreOpen((open) => !open)}
       >
         <span>More {moreOpen ? "▾" : "▸"}</span>

@@ -1,5 +1,7 @@
 import { requireApiUser } from "@/app/chatgpt-auth";
 import { handleApi, readJson } from "@/app/lib/api-errors";
+import { dashboardRanges } from "@/app/lib/calendar";
+import { MONTH_DAILY_SNAPSHOT_SQL, collapseDailyRows } from "@/app/lib/daily-sales";
 import { isEmptyCriticalSnapshot } from "@/app/lib/snapshot-guards";
 import { ensureSchema } from "@/db/ensure-schema";
 import { runtimeEnv } from "@/app/lib/runtime";
@@ -33,7 +35,15 @@ export async function GET(request: Request) {
   const auth = await requireApiUser();
   if (auth instanceof Response) return auth;
   const env = await runtimeEnv();
-  const requested = new URL(request.url).searchParams.get("period");
+  const url = new URL(request.url);
+  if (url.searchParams.get("scope") === "month") {
+    const ranges = dashboardRanges();
+    const rows = await env.DB.prepare(MONTH_DAILY_SNAPSHOT_SQL)
+      .bind(ranges.month.start, ranges.today)
+      .all();
+    return Response.json({ days: collapseDailyRows(rows.results ?? []) });
+  }
+  const requested = url.searchParams.get("period");
   const requestedPeriod = requested === "daily"
     ? "daily"
     : requested === "last_week"

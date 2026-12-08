@@ -2,7 +2,10 @@
 
 import { useState } from "react";
 import { useDashboard } from "@/app/dashboard-context";
+import GpBand from "@/app/components/GpBand";
 import { money } from "@/app/lib/format";
+import { gpPerHourBand } from "@/app/lib/goals";
+import type { TicketAudit, VerificationRecord } from "@/app/lib/types";
 
 export default function VerifyQueueView() {
   const {
@@ -16,8 +19,16 @@ export default function VerifyQueueView() {
     verificationSavingId,
     verificationMessage,
     verificationMessageError,
+    ticketAudits,
   } = useDashboard();
   const [notes, setNotes] = useState<Record<number, string>>({});
+  const audits = (ticketAudits ?? []) as TicketAudit[];
+  const gpFor = (roNumber: string) => audits.find((audit) => audit.roNumber === roNumber)?.grossProfitPerHour ?? 0;
+  const pendingBands = verifyQueue.map((item: { roNumber: string }) => gpPerHourBand(gpFor(item.roNumber)));
+  const lowGp = pendingBands.filter((band: string) => band === "low").length;
+  const cautionGp = pendingBands.filter((band: string) => band === "caution").length;
+  const goodGp = pendingBands.filter((band: string) => band === "good").length;
+  const unreadGp = pendingBands.filter((band: string) => band === "unavailable").length;
   return (
     <section className="job-control-page verify-page">
             <div className="page-heading">
@@ -36,6 +47,7 @@ export default function VerifyQueueView() {
               <article><small>Required</small><strong>{verifyQueue.length}</strong><span>Diagnosed but not verified</span></article>
               <article><small>Missing Verify label</small><strong>{verifyQueue.filter((item) => !item.verifyLabelSeenAt).length}</strong><span>Caught automatically</span></article>
               <article><small>Verified history</small><strong>{verificationHistory.length}</strong><span>Permanent completed record</span></article>
+              <article className={lowGp ? "danger" : ""}><small>GP/hr before send</small><strong>{lowGp}</strong><span>{cautionGp} caution · {goodGp} good · {unreadGp} not read</span></article>
               <article><small>Live refresh</small><strong>30s</strong><span>Reader scans about every 2 minutes</span></article>
             </div>
             <div className="verify-tabs" role="tablist" aria-label="Verification records">
@@ -44,8 +56,18 @@ export default function VerifyQueueView() {
             </div>
             {verificationMessage && <p className={`verify-feedback${verificationMessageError ? " error" : ""}`} role="status">{verificationMessage}</p>}
             <div className="verify-list">
-              {visibleVerificationRecords.map((item) => (
-                <article className={`verify-card ${item.status === "verified" ? "verified" : ""}`} key={item.id}>
+              {(visibleVerificationRecords as VerificationRecord[]).map((item) => {
+                const gpPerHour = gpFor(item.roNumber);
+                const band = gpPerHourBand(gpPerHour);
+                return (
+                <article className={`verify-card ${item.status === "verified" ? "verified" : ""} gp-${band}`} key={item.id}>
+                  <p className="verify-gp" role="status">
+                    <GpBand value={gpPerHour} />
+                    {item.status === "pending" && band === "low" && <span>Flag this before Verified / Send Estimate.</span>}
+                    {item.status === "pending" && band === "caution" && <span>Under the goal. Review before Verified / Send Estimate.</span>}
+                    {item.status === "pending" && band === "good" && <span>At the goal. Ready to review.</span>}
+                    {item.status === "pending" && band === "unavailable" && <span>Not in the latest ticket audit, so this estimate cannot be graded yet.</span>}
+                  </p>
                   <div className="verify-status">
                     <span>{item.status === "verified" ? "VERIFIED" : "REQUIRED"}</span>
                     <small>{item.verifyLabelSeenAt ? "Verify label seen" : "Verify label missing"}</small>
@@ -98,7 +120,8 @@ export default function VerifyQueueView() {
                   )}
                   {item.verificationNote && <p className="verification-note">Note: {item.verificationNote}</p>}
                 </article>
-              ))}
+                );
+              })}
               {!visibleVerificationRecords.length && <div className="empty-leads"><strong>{verificationView === "pending" ? "No repair orders need verification" : "No verified repair orders yet"}</strong><p>{verificationView === "pending" ? "A record will be created when the reader sees a Needs Diag label removed." : "Completed verifications will remain here permanently."}</p></div>}
             </div>
           </section>

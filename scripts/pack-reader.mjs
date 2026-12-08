@@ -22,6 +22,8 @@ const ZIP_FIXED_FILES = [
   "config.py",
   "numeric.py",
   "version.py",
+  "shop_targets.py",
+  "shop_targets.json",
   "requirements.txt",
   "build-hash.json",
   "VERSION",
