@@ -10,15 +10,18 @@ async function read(relative) {
   return readFile(path.join(root, relative), "utf8");
 }
 
-test("GM Overview is an action board with Verify, Needs Attention, and GP flags", async () => {
+test("GM Overview is a four-card glance; the rest stays under More stats", async () => {
   const source = await read("app/components/views/OverviewView.tsx");
-  assert.match(source, /className="action-board"/);
-  assert.match(source, /Needs Attention/);
+  assert.match(source, /glance-board/);
   assert.match(source, /Verify Queue/);
+  assert.match(source, /Needs Attention/);
   assert.match(source, /GP flags/);
   assert.match(source, /Problems/);
-  assert.match(source, /More metrics/);
+  assert.match(source, /More stats/);
   assert.match(source, /Ask Delta AI/);
+  assert.ok(source.indexOf("Shop at a glance") < source.lastIndexOf("More stats"));
+  assert.ok(source.lastIndexOf("More stats") < source.indexOf(">Needs Attention<"));
+  assert.doesNotMatch(source, /action-ok/);
 });
 
 test("primary nav keeps Overview Verify Board; extra screens sit under More", async () => {
