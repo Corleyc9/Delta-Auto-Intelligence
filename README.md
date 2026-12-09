@@ -91,6 +91,12 @@ Defaults are slower than the original ~1 minute Job Board loop so the shop PC an
 
 Reinstall the reader ZIP from the dashboard after this build so the shop PC actually runs the new loop. Editing `reader-config.json` by hand is optional.
 
+## Tech Board schema (v1.6.51)
+
+Every Tech Board request was creating its D1 tables again (about 50 statements). The shop Mac claims a photo every few seconds, and the reader and the board hit the same routes, so D1 sometimes answered HTTP 500 because the database was overloaded for that 10 second window.
+
+Setup now runs once per Worker isolate and is checked again after 10 minutes. Calls that overlap share that one run. A failed setup is tried again on the next request. Deploy the Worker. The shop PC reader build is unchanged.
+
 ## GM dashboard
 
 Overview is a four-card glance a GM can read without opening anything else. The Verify queue is the large card when repair orders are waiting. An RO is waiting when Tekmetric currently has a Verify label, or when its estimate GP per hour is under the shared minimum ($150 in `reader/shop_targets.json`). A rate that has not been read is shown as not graded and is not counted as low. Next to it: month-to-date gross profit against $66,000 overhead with the day-13 marker, sales pace (today against $3,000, or the week against $60,000), and this week's shop GP/hr ($150 floor, $190 goal). Color is only for a figure that needs a look. Needs Attention, aged WIP, GP flags, billed hours, car count, ARO, hours per RO, the recovery grid, labor, A/R, technician bars, the sales trend, webhook signals, and Ask Delta AI stay on that screen under **More stats**, collapsed until opened. Nothing was removed.

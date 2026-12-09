@@ -7,7 +7,7 @@ import { IDENTIFIX_REQUESTS_SQL } from "./identifix-store.ts";
 import { BAYSCAN_ALTER, BAYSCAN_SQL, ensureBayScanJobShape } from "./bayscan-store.ts";
 import { BOARD_SUGGESTIONS_SQL, rowToSuggestion, suggestionsQuery } from "./suggestions";
 import { BOARD_SCHEDULE_REQUESTS_SQL, rowToScheduleRequest, type ScheduleRequest } from "./schedule-requests";
-import { BoardJob, BoardRepairOrder, DEFAULT_TECHS, ExistingRow, TechCapacity, toTekSchedule, TimeOff, UNASSIGNED, chicagoDate, schedule, Appointment, JobProgress, appointmentMinute, chicagoMinute, parentRoOf } from "./scheduler";
+import { type BoardJob, type BoardRepairOrder, DEFAULT_TECHS, type ExistingRow, type TechCapacity, toTekSchedule, type TimeOff, UNASSIGNED, chicagoDate, schedule, type Appointment, type JobProgress, appointmentMinute, chicagoMinute, parentRoOf } from "./scheduler";
 
 type D1 = {
   prepare(sql: string): { bind(...values: unknown[]): D1Stmt } & D1Stmt;
@@ -145,7 +145,27 @@ const BOARD_JOB_ADDED_COLUMNS = [
   "tech_mismatch TEXT", // v1.6.31 writer/custom block that disagrees with the Tekmetric tech
 ];
 
+// v1.6.51: schema once per Worker isolate, checked again every 10 minutes.
+// DB is env.DB from `import { env } from "cloudflare:workers"` (techBoardDb / runtimeEnv).
+// workerd builds that env once per isolate and attaches the D1 binding once
+// (bindingsScope + setWorkerEnv); vinext does not replace it per request, so the
+// binding object is a stable key. A failed run is dropped. Overlapping callers share it.
+const SCHEMA_RECHECK_MS = 10 * 60 * 1000;
+const schemaReady = new WeakMap<object, { at: number; pending: Promise<void> | null }>();
+
 export async function initializeTechBoard(db: D1) {
+  const known = schemaReady.get(db as object);
+  if (known?.pending) return known.pending;
+  if (known && Date.now() - known.at < SCHEMA_RECHECK_MS) return;
+  const pending = runTechBoardSchema(db).then(
+    () => { schemaReady.set(db as object, { at: Date.now(), pending: null }); },
+    (error) => { schemaReady.delete(db as object); throw error; },
+  );
+  schemaReady.set(db as object, { at: known?.at ?? 0, pending });
+  return pending;
+}
+
+async function runTechBoardSchema(db: D1) {
   await db.batch(TECH_BOARD_SCHEMA.map((sql) => db.prepare(sql)));
   await ensureEvents(db as never);
   // Older board_jobs tables (pre time-off/custom blocks) get the new columns; "duplicate column" errors are expected.
