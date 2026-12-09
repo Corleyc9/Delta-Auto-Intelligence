@@ -50,6 +50,7 @@ from parsers.tekmetric_label import (
     is_tekmetric_signin_url,
     label_click_candidates,
     labels_match,
+    pick_known_label,
     repair_order_page_url,
     resolve_verify_label,
 )
@@ -3014,6 +3015,145 @@ def apply_tekmetric_ro_label(page: Page, job: dict) -> None:
         ) from page_error
 
 
+_READ_HEADER_LABEL_JS = """(known) => {
+  const wanted = new Set((known || []).map(item => String(item).replace(/\\s+/g, ' ').trim().toLowerCase()));
+  let best = '';
+  let bestScore = -1;
+  const nodes = Array.from(document.querySelectorAll(
+    'button, [role="button"], [role="combobox"], span, div, a, select'
+  ));
+  for (const el of nodes) {
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 8 || rect.height < 8 || rect.top < 0 || rect.top > 280) continue;
+    const text = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+    if (!text || text.length > 64 || !wanted.has(text.toLowerCase())) continue;
+    const role = (el.getAttribute('role') || '').toLowerCase();
+    const score = (el.tagName === 'BUTTON' || role === 'button' || role === 'combobox') ? 5 : 1;
+    if (score > bestScore) {
+      best = text;
+      bestScore = score;
+    }
+  }
+  return best;
+}"""
+
+
+def read_header_label(page: Page) -> str:
+    raw = page.evaluate(_READ_HEADER_LABEL_JS, list(JOB_BOARD_LABELS))
+    return pick_known_label([str(raw or "")], JOB_BOARD_LABELS)
+
+
+def read_open_estimate_gp(page: Page) -> float | None:
+    """Read GP/hr from the profitability modal. None means not graded, including a missing 0."""
+    text = profitability_modal_text(page)
+    if not text:
+        return None
+    value = parse_currency_metric(text, "GP/Hr", "GP / Hr", "GP per hour", "Gross Profit Per Hour")
+    if not value:
+        return None
+    return value
+
+
+def fetch_verify_label_checks(config: Config) -> list[dict]:
+    response = HTTP.get(
+        f"{config.dashboard_url}/api/verifications/labels",
+        headers={
+            "x-reader-key": config.reader_api_key,
+            "OAI-Sites-Authorization": f"Bearer {config.sites_machine_token}",
+        },
+        timeout=30,
+    )
+    if response.status_code == 401:
+        raise RuntimeError("Dashboard rejected the reader key for Verify label checks.")
+    response.raise_for_status()
+    payload = response.json()
+    checks = payload.get("checks") if isinstance(payload, dict) else None
+    return [item for item in checks if isinstance(item, dict)] if isinstance(checks, list) else []
+
+
+def post_verify_label_reads(config: Config, reads: list[dict]) -> dict:
+    response = HTTP.post(
+        f"{config.dashboard_url}/api/verifications/labels",
+        json={"reads": reads},
+        headers={
+            "x-reader-key": config.reader_api_key,
+            "OAI-Sites-Authorization": f"Bearer {config.sites_machine_token}",
+        },
+        timeout=60,
+    )
+    if response.status_code == 401:
+        raise RuntimeError("Dashboard rejected the reader key for Verify label checks.")
+    response.raise_for_status()
+    payload = response.json()
+    return payload if isinstance(payload, dict) else {}
+
+
+def sync_verify_label_checks(context, config: Config) -> int:
+    """Confirm labels for pending Verify ROs that are not on the Job Board.
+
+    Opens each repair-order page and reads the header chip and GP/hr.
+    Does not approve, authorize, send, or pay.
+    """
+    try:
+        checks = fetch_verify_label_checks(config)
+    except Exception as exc:
+        log(f"Could not load Verify label checks: {exc}")
+        return 0
+    if not checks:
+        return 0
+    page = context.new_page()
+    reads: list[dict] = []
+    try:
+        for check in checks:
+            ro_number = str(check.get("roNumber") or "")
+            url = repair_order_page_url(str(check.get("detailUrl") or ""))
+            if not ro_number or not is_repair_order_detail_url(url):
+                continue
+            try:
+                log(f"Reading current label on RO#{ro_number}")
+                page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_timeout(1200)
+                dismiss_tekmetric_pendo(page)
+                raise_if_tekmetric_signin(page, "Tekmetric asked for sign-in before the repair order opened.")
+                label = read_header_label(page)
+                gp_per_hour = None
+                if label:
+                    try:
+                        gp_per_hour = read_open_estimate_gp(page)
+                    except Exception as gp_exc:
+                        log(f"GP/hr was not read on RO#{ro_number}: {gp_exc}")
+                reads.append({
+                    "roNumber": ro_number,
+                    "label": label,
+                    "labelRead": bool(label),
+                    "gpPerHour": gp_per_hour,
+                    "gpRead": gp_per_hour is not None,
+                })
+            except NeedsSignInError:
+                raise
+            except Exception as read_exc:
+                log(f"Could not read the label on RO#{ro_number}: {read_exc}")
+        if not reads:
+            return 0
+        result = post_verify_label_reads(config, reads)
+        flagged = result.get("lowGpCleared") or []
+        if isinstance(flagged, list) and flagged:
+            summary = ", ".join(
+                f"RO#{item.get('roNumber')} {item.get('gradeNote')}"
+                for item in flagged if isinstance(item, dict)
+            )
+            log(f"Verify cleanup low GP: {summary}")
+        log(
+            "Verify label check stored "
+            f"{result.get('stored', 0)}; cleared {result.get('cleared', 0)}; "
+            f"skipped {result.get('skipped', 0)}"
+        )
+        return len(reads)
+    finally:
+        if not page.is_closed():
+            page.close()
+
+
 def sync_tekmetric_label_jobs(context, config: Config) -> int:
     """Claim dashboard Verify label jobs and apply them in signed-in Tekmetric."""
     try:
@@ -3734,6 +3874,15 @@ def run(config: Config) -> None:
                     cycle_attention = (status_for_site(job_signin_exc.site), str(job_signin_exc))
                 except Exception as job_exc:
                     log(f"Job Board sync failed: {job_exc}")
+                try:
+                    label_checks = sync_verify_label_checks(context, config)
+                    if label_checks:
+                        log(f"Read current labels on {label_checks} Verify-queue repair orders")
+                except NeedsSignInError as label_check_signin:
+                    log(f"Verify label check needs sign-in: {label_check_signin}")
+                    cycle_attention = (status_for_site(label_check_signin.site), str(label_check_signin))
+                except Exception as label_check_exc:
+                    log(f"Verify label check failed: {label_check_exc}")
                 if vehicle_history_allowed(config.vehicle_history_mode):
                     history_pause_logged = False
                     if (

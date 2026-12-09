@@ -9,12 +9,13 @@ import {
 import type { Range } from "./types.ts";
 import type { WeeklyRollupModel } from "./weekly-rollup.ts";
 
-/** ROs in the verify queue whose latest ticket audit is under the $150 GP/hr floor. */
+/** ROs in the verify queue whose graded estimate GP/hr is under the shared minimum. Unknown GP is not low. */
 export function lowGpBeforeSend(
-  queue: Array<{ roNumber: string }>,
+  queue: Array<{ roNumber: string; gradedGpPerHour?: number | null }>,
   audits: Array<{ roNumber: string; grossProfitPerHour?: number | null }>,
 ): number {
   return queue.filter((item) => {
+    if ("gradedGpPerHour" in item) return gpPerHourBand(item.gradedGpPerHour) === "low";
     const audit = audits.find((entry) => entry.roNumber === item.roNumber);
     return gpPerHourBand(audit?.grossProfitPerHour) === "low";
   }).length;

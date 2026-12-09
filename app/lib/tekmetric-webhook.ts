@@ -4,6 +4,7 @@ import {
   hmacSha256Hex,
   sha256Hex,
 } from "./crypto.ts";
+import { isIncomingVerifyLabel } from "./verify-queue.ts";
 
 export const DEFAULT_TEKMETRIC_SHOP_ID = "4326";
 export const MAX_WEBHOOK_BODY_BYTES = 256 * 1024;
@@ -442,11 +443,7 @@ export async function webhookAuthorized(options: {
 }
 
 export function isVerifyLabel(label: string): boolean {
-  const value = label.toLowerCase();
-  return value === "verify"
-    || value.includes("verify parts&labor")
-    || value.includes("verify parts/labor")
-    || value.includes("verify parts and labor");
+  return isIncomingVerifyLabel(label);
 }
 
 export function isNeedsDiagLabel(label: string): boolean {

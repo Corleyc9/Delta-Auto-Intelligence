@@ -59,7 +59,13 @@ const TABLE_STATEMENTS = [
     tekmetric_label_target TEXT NOT NULL DEFAULT '',
     tekmetric_label_error TEXT NOT NULL DEFAULT '',
     tekmetric_label_updated_at TEXT,
-    tekmetric_label_job_id INTEGER
+    tekmetric_label_job_id INTEGER,
+    current_label TEXT NOT NULL DEFAULT '',
+    current_label_read_at TEXT,
+    current_label_source TEXT NOT NULL DEFAULT '',
+    estimate_gp_per_hour REAL,
+    estimate_gp_read_at TEXT,
+    queue_origin TEXT NOT NULL DEFAULT ''
   )`,
   `CREATE INDEX IF NOT EXISTS ro_verification_status_idx
     ON ro_verification_cycles (status, diagnosed_at DESC)`,
@@ -317,6 +323,12 @@ const ALTER_STATEMENTS = [
   `ALTER TABLE ro_verification_cycles ADD COLUMN tekmetric_label_error TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE ro_verification_cycles ADD COLUMN tekmetric_label_updated_at TEXT`,
   `ALTER TABLE ro_verification_cycles ADD COLUMN tekmetric_label_job_id INTEGER`,
+  `ALTER TABLE ro_verification_cycles ADD COLUMN current_label TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE ro_verification_cycles ADD COLUMN current_label_read_at TEXT`,
+  `ALTER TABLE ro_verification_cycles ADD COLUMN current_label_source TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE ro_verification_cycles ADD COLUMN estimate_gp_per_hour REAL`,
+  `ALTER TABLE ro_verification_cycles ADD COLUMN estimate_gp_read_at TEXT`,
+  `ALTER TABLE ro_verification_cycles ADD COLUMN queue_origin TEXT NOT NULL DEFAULT ''`,
 ];
 
 const schemaJobs = new WeakMap<object, Promise<void>>();

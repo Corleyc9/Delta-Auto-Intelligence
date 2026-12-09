@@ -28,6 +28,12 @@ export const roVerificationCycles = sqliteTable("ro_verification_cycles", {
   tekmetricLabelError: text("tekmetric_label_error").notNull().default(""),
   tekmetricLabelUpdatedAt: text("tekmetric_label_updated_at"),
   tekmetricLabelJobId: integer("tekmetric_label_job_id"),
+  currentLabel: text("current_label").notNull().default(""),
+  currentLabelReadAt: text("current_label_read_at"),
+  currentLabelSource: text("current_label_source").notNull().default(""),
+  estimateGpPerHour: real("estimate_gp_per_hour"),
+  estimateGpReadAt: text("estimate_gp_read_at"),
+  queueOrigin: text("queue_origin").notNull().default(""),
 }, (table) => [index("ro_verification_status_idx").on(table.status, table.diagnosedAt)]);
 
 export const tekmetricLabelJobs = sqliteTable("tekmetric_label_jobs", {

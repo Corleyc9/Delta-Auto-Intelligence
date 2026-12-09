@@ -93,7 +93,7 @@ Reinstall the reader ZIP from the dashboard after this build so the shop PC actu
 
 ## GM dashboard
 
-Overview is a four-card glance a GM can read without opening anything else. The Verify queue is the large card when repair orders are waiting on Verified / Send Estimate, and it includes how many of those are under $150 GP/hr. Next to it: month-to-date gross profit against $66,000 overhead with the day-13 marker, sales pace (today against $3,000, or the week against $60,000), and this week's shop GP/hr ($150 floor, $190 goal). Color is only for a figure that needs a look. Needs Attention, aged WIP, GP flags, billed hours, car count, ARO, hours per RO, the recovery grid, labor, A/R, technician bars, the sales trend, webhook signals, and Ask Delta AI stay on that screen under **More stats**, collapsed until opened. Nothing was removed.
+Overview is a four-card glance a GM can read without opening anything else. The Verify queue is the large card when repair orders are waiting. An RO is waiting when Tekmetric currently has a Verify label, or when its estimate GP per hour is under the shared minimum ($150 in `reader/shop_targets.json`). A rate that has not been read is shown as not graded and is not counted as low. Next to it: month-to-date gross profit against $66,000 overhead with the day-13 marker, sales pace (today against $3,000, or the week against $60,000), and this week's shop GP/hr ($150 floor, $190 goal). Color is only for a figure that needs a look. Needs Attention, aged WIP, GP flags, billed hours, car count, ARO, hours per RO, the recovery grid, labor, A/R, technician bars, the sales trend, webhook signals, and Ask Delta AI stay on that screen under **More stats**, collapsed until opened. Nothing was removed.
 
 GP per labor hour is judged from `reader/shop_targets.json` (also imported by `app/lib/goals.ts`): under $150 is low, $150 up to but not including $190 is caution, and $190 and up is good. The $150 floor is the rate needed for a 15% net. The previous single line was $170. The Verify queue shows that band before **Verified / Send Estimate**. **Weekly**, under More, rolls up writer and tech GP/hr, posted or billed hours, daily sales against a $3,000 target, and progress toward $66,000 of monthly overhead with a marker on calendar day 13. Those figures come only from reader snapshots already in D1. The $60,000 weekly sales goal is unchanged. Margin percent stays 60% target / 58% acceptable.
 
@@ -113,6 +113,16 @@ Dashboard **Verified** still saves immediately (including when the shop PC is of
 - **Behavior:** the shop reader uses the signed-in Chrome profile on **Job Board ACTIVE column view** (`shop 4326`). It opens the status/label dropdown **on the RO card** and selects `Verified/Send Estimate`, replacing e.g. In-Progress. RO deep links look like `/admin/shop/4326/repair-orders/{internalId}` and are a fallback only; a session-expired redirect becomes Needs Attention, not a burned job. No Tekmetric password is stored on the Worker.
 
 After deploy, reinstall the reader ZIP from the dashboard so the shop PC loop actually claims these jobs.
+
+## Verify queue cleanup (v1.6.49)
+
+Pending cycles used to stay open until someone clicked Verified, including ROs that no longer have a Verify label. The clear closes those cycles without deleting them.
+
+An RO is cleared only when its **current** Tekmetric label is known and is not Verify, Verify Parts&Labor, or Verify Parts/Labor. Current means the RO is on the latest Job Board snapshot, the reader opened that repair order and read the chip, or a label webhook stored the chip. The old diagnosis-watch label is not used. If the label is not confirmed, the RO stays in the queue and the response counts it as skipped.
+
+`POST /api/verifications/cleanup` with a dashboard login, or `Authorization: Bearer $TECH_BOARD_BOT_KEY`. The reader runs the same clear after each ticket audit and after each batch of off-board label reads (about 8 ROs per loop). It is safe to run more than once. `lowGpCleared` in the response, and `lowGpFlagged` on later runs, lists cleared backlog ROs whose known estimate GP/hr is under the shared minimum, with a note like `low GP/hr $120.50`. The worker log line starts with `verify cleanup low-gp`. Repair orders opened for low GP after this release stay in the queue. The clear never approves, authorizes, sends, or pays.
+
+Reinstall the reader ZIP so off-board ROs get a real label and GP/hr read. The hourly ticket audit only grades estimates and WIP that are on the Job Board; everyone else stays not graded until that direct read. Digits-only RO matching still joins an audit row when the RO is in it (`RO#38775` and `38775`).
 
 ## Tekmetric Custom Integration (webhooks)
 
