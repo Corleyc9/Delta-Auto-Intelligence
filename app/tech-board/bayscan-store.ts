@@ -49,6 +49,10 @@ export const BAYSCAN_SQL = [
   `CREATE TABLE IF NOT EXISTS board_recent_ros (ro TEXT PRIMARY KEY, section TEXT NOT NULL DEFAULT '', customer TEXT NOT NULL DEFAULT '', vehicle TEXT NOT NULL DEFAULT '',
     label TEXT NOT NULL DEFAULT '', vin TEXT NOT NULL DEFAULT '', detail_url TEXT NOT NULL DEFAULT '', age_days INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, seen_at TEXT NOT NULL)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS bayscan_scan_requests_one_active_ro ON bayscan_scan_requests (ro) WHERE status IN ('pending', 'claimed', 'scanning')`,
+  // v1.6.52: claim polls and board lists filter by status. Without this, each poll reads every past row, including scan JSON.
+  `CREATE INDEX IF NOT EXISTS board_bayscan_scans_status_idx ON board_bayscan_scans (status, id)`,
+  `CREATE INDEX IF NOT EXISTS bayscan_photo_requests_status_idx ON bayscan_photo_requests (status, id)`,
+  `CREATE INDEX IF NOT EXISTS bayscan_photos_request_seq_idx ON bayscan_photos (request_id, seq)`,
 ];
 /** Columns added after the first Bay Scan release. "duplicate column" on a current table is expected. */
 export const BAYSCAN_ALTER = [
@@ -173,7 +177,7 @@ export async function setScanTek(db: D1, id: number, status: string, error: stri
 export async function loadRoScans(db: D1): Promise<Record<string, RoScanView>> {
   const rows = await db.prepare(`SELECT * FROM board_bayscan_scans WHERE status IN ('matched', 'attached') AND ro <> '' ORDER BY id DESC LIMIT 400`)
     .all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
-  const index = await photoIndex(db);
+  const index = await photoIndex(db, rows.results.map((row) => Number(row.id)));
   const out: Record<string, RoScanView> = {};
   for (const row of rows.results) {
     const scan = row2scan(row);
@@ -292,18 +296,32 @@ export async function ensureBayScanJobShape(db: D1) {
   await db.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS board_bayscan_jobs_photo_idx ON board_bayscan_jobs (photo_id) WHERE photo_id IS NOT NULL`).run();
 }
 
-async function photoIndex(db: D1) {
-  const photos = await db.prepare(`SELECT id, scan_id, attach_status, attach_error FROM bayscan_photos ORDER BY id ASC`).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+async function rowsForScans(db: D1, sqlFor: (marks: string) => string, scanIds: number[]) {
+  const out: Record<string, unknown>[] = [];
+  for (let i = 0; i < scanIds.length; i += 50) {
+    const slice = scanIds.slice(i, i + 50);
+    const marks = slice.map(() => "?").join(", ");
+    const rows = await db.prepare(sqlFor(marks)).bind(...slice).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+    out.push(...rows.results);
+  }
+  return out;
+}
+
+/** Photos and open requests for these scans only. Not every photo ever stored. */
+async function photoIndex(db: D1, scanIds: number[]) {
+  const ids = [...new Set(scanIds.filter((id) => Number.isInteger(id) && id > 0))];
   const byScan = new Map<number, ScanPhotoView[]>();
-  for (const row of photos.results) {
+  const flag = new Map<number, "pending" | "claimed">();
+  if (!ids.length) return { byScan, flag };
+  const photos = await rowsForScans(db, (marks) => `SELECT id, scan_id, attach_status, attach_error FROM bayscan_photos WHERE scan_id IN (${marks}) ORDER BY id ASC`, ids);
+  for (const row of photos) {
     const scanId = Number(row.scan_id);
     const list = byScan.get(scanId) ?? [];
     list.push({ id: Number(row.id), attachStatus: String(row.attach_status || ""), attachError: String(row.attach_error || "") });
     byScan.set(scanId, list);
   }
-  const requests = await db.prepare(`SELECT scan_id, status FROM bayscan_photo_requests WHERE status IN ('pending', 'claimed')`).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
-  const flag = new Map<number, "pending" | "claimed">();
-  for (const row of requests.results) {
+  const requests = await rowsForScans(db, (marks) => `SELECT scan_id, status FROM bayscan_photo_requests WHERE status IN ('pending', 'claimed') AND scan_id IN (${marks})`, ids);
+  for (const row of requests) {
     const scanId = Number(row.scan_id);
     const status = String(row.status) === "claimed" ? "claimed" as const : "pending" as const;
     if (!flag.get(scanId) || status === "claimed") flag.set(scanId, status);
@@ -312,7 +330,7 @@ async function photoIndex(db: D1) {
 }
 
 async function enrichScanPhotos(db: D1, scans: StoredScan[]) {
-  const index = await photoIndex(db);
+  const index = await photoIndex(db, scans.map((scan) => scan.id));
   return scans.map((scan) => ({ ...scan, photos: index.byScan.get(scan.id) ?? [], photoRequest: index.flag.get(scan.id) ?? "" as const }));
 }
 
@@ -358,6 +376,11 @@ export async function listActivePhotoRequests(db: D1) {
 export async function countRequestPhotos(db: D1, requestId: number) {
   const row = await db.prepare(`SELECT COUNT(*) AS n FROM bayscan_photos WHERE request_id = ?`).bind(requestId).first<Record<string, unknown>>();
   return Number(row?.n || 0);
+}
+/** Camera seq numbers already stored for this request (1 bay, 2 door, 3 cam-3, 4 cam-4). No photo bytes. */
+export async function listRequestPhotoSeqs(db: D1, requestId: number) {
+  const rows = await db.prepare(`SELECT seq FROM bayscan_photos WHERE request_id = ? ORDER BY seq`).bind(requestId).all<Record<string, unknown>>();
+  return rows.results.map((row) => Number(row.seq)).filter((seq) => Number.isInteger(seq));
 }
 export async function getPhoto(db: D1, id: number) {
   const row = await db.prepare(`SELECT * FROM bayscan_photos WHERE id = ?`).bind(id).first<Record<string, unknown>>();

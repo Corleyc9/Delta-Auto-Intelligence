@@ -1,3 +1,4 @@
+import { readLatestJobBoard } from "./latest-job-board.ts";
 import { previousBusinessDay } from "./calendar.ts";
 import { MONTH_DAILY_SNAPSHOT_SQL, collapseDailyRows, type DailySalesDay } from "./daily-sales.ts";
 import {
@@ -53,12 +54,6 @@ ORDER BY s.start_date ASC, s.id DESC
 
 const TICKET_AUDIT_SQL = `
   SELECT audits_json FROM ticket_audit_snapshots
-  ORDER BY captured_at DESC, id DESC LIMIT 1
-`;
-
-const JOB_BOARD_SQL = `
-  SELECT repair_orders_json FROM job_board_snapshots
-  WHERE repair_orders_json <> '[]'
   ORDER BY captured_at DESC, id DESC LIMIT 1
 `;
 
@@ -330,7 +325,7 @@ export async function loadBotPulse(db: BotPulseDb, today: string, monthStart: st
   const [records, auditRow, boardRow, recent, daily, hours, lastBusiness, notGradedBefore] = await Promise.all([
     loadVerificationRecords(db),
     db.prepare(TICKET_AUDIT_SQL).first<{ audits_json?: string }>(),
-    db.prepare(JOB_BOARD_SQL).first<{ repair_orders_json?: string }>(),
+    readLatestJobBoard<{ repair_orders_json?: string }>(db),
     db.prepare(RECENT_SHOP_SNAPSHOTS_SQL).all<Record<string, unknown>>(),
     db.prepare(MONTH_DAILY_SNAPSHOT_SQL).bind(monthStart, today).all<Record<string, unknown>>(),
     db.prepare(MONTH_DAILY_HOURS_SQL).bind(monthStart, today).all<Record<string, unknown>>(),

@@ -6,7 +6,7 @@ import { photoFilename } from "./bayscan-report.ts";
 import { publishBayScanPhotoAttachment } from "./bayscan-jobs.ts";
 import {
   claimPhotoRequestRow, countRecentPhotoRequests, countRequestPhotos, deletePhoto, getPhoto, getPhotoByRequestSeq,
-  getPhotoRequest, getPhotoRequestByClient, getScan, insertPhotoRequest, insertPhotoRow, listActivePhotoRequests,
+  getPhotoRequest, getPhotoRequestByClient, getScan, insertPhotoRequest, insertPhotoRow, listActivePhotoRequests, listRequestPhotoSeqs,
   loadRecentDeviceScans, markPhotoRequest, reclaimPhotoRequest, setPhotoStored, type PhotoRequestRow,
 } from "./bayscan-store.ts";
 
@@ -86,8 +86,24 @@ export async function touchPhotoRequest(db: Db, row: PhotoRequestRow, nowIso: st
   return { ...row, photos };
 }
 
+function photoRequestNeedsTouch(row: PhotoRequestRow, nowMs: number) {
+  if (row.status === "pending" && row.attempts === 0 && !row.claimedAt) {
+    const created = Date.parse(row.createdAt);
+    return Number.isFinite(created) && nowMs - created > PHOTO_PENDING_MS;
+  }
+  if (row.status === "claimed" && row.claimedAt) {
+    const claimed = Date.parse(row.claimedAt);
+    return Number.isFinite(claimed) && nowMs - claimed > PHOTO_CLAIM_MS;
+  }
+  return false;
+}
+
+/** The Mac claims every few seconds. Only a request old enough to expire is read again. */
 async function refreshActive(db: Db, nowIso: string) {
-  for (const row of await listActivePhotoRequests(db)) await touchPhotoRequest(db, row, nowIso);
+  const nowMs = Date.parse(nowIso);
+  for (const row of await listActivePhotoRequests(db)) {
+    if (photoRequestNeedsTouch(row, nowMs)) await touchPhotoRequest(db, row, nowIso);
+  }
 }
 
 function postShape(row: { id: number; scanId: number; status: string }, ro: string) {
@@ -147,7 +163,8 @@ export async function getPhotoRequestView(db: Db, requestId: number, deviceId: s
   if (!row || row.deviceId !== deviceId) return Response.json({ error: "Photo request was not found" }, { status: 404 });
   const live = await touchPhotoRequest(db, row, now.toISOString());
   const scan = await getScan(db, live.scanId);
-  return Response.json({ requestId: live.id, scanId: live.scanId, ro: scan?.ro || "", status: live.status, photos: live.photos, error: live.error || "" });
+  const seqs = await listRequestPhotoSeqs(db, live.id);
+  return Response.json({ requestId: live.id, scanId: live.scanId, ro: scan?.ro || "", status: live.status, photos: live.photos, seqs, error: live.error || "" });
 }
 
 export async function postPhotoBot(db: Db, body: { action?: string; limit?: number; id?: number; error?: string }, now = new Date()) {

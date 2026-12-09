@@ -75,7 +75,7 @@ test("photo requests: no scan, too old, idempotent client id, VIN preference, an
   const otherDevice = await getPhotoRequestView(database, preferred.body.requestId, "bay2", now);
   assert.equal(otherDevice.status, 404);
   const mine = await getPhotoRequestView(database, preferred.body.requestId, "bay1", now);
-  assert.deepEqual(await mine.json(), { requestId: preferred.body.requestId, scanId: older, ro: "", status: "pending", photos: 0, error: "" });
+  assert.deepEqual(await mine.json(), { requestId: preferred.body.requestId, scanId: older, ro: "", status: "pending", photos: 0, seqs: [], error: "" });
   assert.equal(deviceAuth(null, "bay1", "device-secret").status, 401);
   assert.equal(botAuth(null, "bot-secret").status, 401);
   for (let n = 0; n < 8; n += 1) assert.equal((await request(database, { clientId: `more-${n}` }, "bay1", now)).response.status, 200);

@@ -20,6 +20,8 @@ const TABLE_STATEMENTS = [
     writers_json TEXT NOT NULL,
     captured_at TEXT NOT NULL
   )`,
+  `CREATE INDEX IF NOT EXISTS service_writer_snapshots_period_idx
+    ON service_writer_snapshots (period, captured_at DESC, id DESC)`,
   `CREATE TABLE IF NOT EXISTS job_board_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     repair_orders_json TEXT NOT NULL,
@@ -120,6 +122,8 @@ const TABLE_STATEMENTS = [
     audits_json TEXT NOT NULL,
     captured_at TEXT NOT NULL
   )`,
+  `CREATE INDEX IF NOT EXISTS ticket_audit_snapshots_captured_idx
+    ON ticket_audit_snapshots (captured_at DESC, id DESC)`,
   `CREATE TABLE IF NOT EXISTS ticket_audit_dispositions (
     ro_number TEXT PRIMARY KEY,
     status TEXT NOT NULL,
@@ -147,11 +151,15 @@ const TABLE_STATEMENTS = [
     tickets_json TEXT NOT NULL,
     captured_at TEXT NOT NULL
   )`,
+  `CREATE INDEX IF NOT EXISTS goal_miss_snapshots_captured_idx
+    ON goal_miss_snapshots (captured_at DESC, id DESC)`,
   `CREATE TABLE IF NOT EXISTS steer_opportunity_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     opportunities_json TEXT NOT NULL,
     captured_at TEXT NOT NULL
   )`,
+  `CREATE INDEX IF NOT EXISTS steer_opportunity_snapshots_captured_idx
+    ON steer_opportunity_snapshots (captured_at DESC, id DESC)`,
   `CREATE TABLE IF NOT EXISTS steer_opportunity_actions (
     opportunity_key TEXT NOT NULL,
     list_date TEXT NOT NULL,

@@ -1,3 +1,4 @@
+import { readLatestJobBoard } from "./latest-job-board.ts";
 import { centralCalendarDay } from "./calendar.ts";
 import { gpPerHourBand } from "./goals.ts";
 import {
@@ -133,10 +134,6 @@ const POLICY_READ_SQL = `SELECT not_graded_before FROM verify_queue_policy WHERE
 const POLICY_WRITE_SQL = `INSERT INTO verify_queue_policy (id, not_graded_before, updated_at) VALUES (1, ?, ?)
   ON CONFLICT(id) DO UPDATE SET not_graded_before = excluded.not_graded_before, updated_at = excluded.updated_at`;
 
-const BOARD_SQL = `SELECT repair_orders_json FROM job_board_snapshots
-  WHERE repair_orders_json <> '[]'
-  ORDER BY captured_at DESC, id DESC LIMIT 1`;
-
 const AUDIT_SQL = `SELECT audits_json FROM ticket_audit_snapshots
   ORDER BY captured_at DESC, id DESC LIMIT 1`;
 
@@ -237,7 +234,7 @@ export async function runVerifyCleanup(db: CleanupDb, now = new Date()): Promise
   const nowIso = now.toISOString();
   const [pendingResult, boardRow, auditRow] = await Promise.all([
     db.prepare(PENDING_SQL).all<Record<string, unknown>>(),
-    db.prepare(BOARD_SQL).first<{ repair_orders_json?: string }>(),
+    readLatestJobBoard<{ repair_orders_json?: string }>(db),
     db.prepare(AUDIT_SQL).first<{ audits_json?: string }>(),
   ]);
   const pending = (pendingResult.results ?? []).map(pendingRow);
@@ -355,7 +352,7 @@ export async function runVerifyReset(db: CleanupDb, keepCreatedSince: string, no
   await storeNotGradedBefore(db, keepCreatedSince, nowIso);
   const [pendingResult, boardRow, auditRow] = await Promise.all([
     db.prepare(PENDING_SQL).all<Record<string, unknown>>(),
-    db.prepare(BOARD_SQL).first<{ repair_orders_json?: string }>(),
+    readLatestJobBoard<{ repair_orders_json?: string }>(db),
     db.prepare(AUDIT_SQL).first<{ audits_json?: string }>(),
   ]);
   const pending = (pendingResult.results ?? []).map(pendingRow);

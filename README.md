@@ -97,6 +97,12 @@ Every Tech Board request was creating its D1 tables again (about 50 statements).
 
 Setup now runs once per Worker isolate and is checked again after 10 minutes. Calls that overlap share that one run. A failed setup is tried again on the next request. Deploy the Worker. The shop PC reader build is unchanged.
 
+## D1 read burst (v1.6.52)
+
+The Job Board snapshot table stored a full copy of the board on every reader sync and never deleted one. The dashboard (every 30 seconds), the Tech Board (every 60 seconds), the shop pulse, and Verify cleanup each asked for the newest row with `WHERE repair_orders_json <> '[]' ORDER BY captured_at`. That filter is on the JSON itself, and the table has no index for it, so D1 read every stored snapshot. Reads now take the newest rows by the primary key and skip an empty payload in memory. Each sync also deletes up to 25 snapshots older than the newest 48.
+
+The photo claim every few seconds listed every open photo request and then counted photos on each one. A fresh request is left alone. Only a request that is old enough to expire is touched. Photo lists for the board read the photos for those scans, not every photo ever stored. The Pi's photo-request status includes `seqs`, the camera numbers already stored (1 bay, 2 door, 3 cam-3, 4 cam-4).
+
 ## GM dashboard
 
 Overview is a four-card glance a GM can read without opening anything else. The Verify queue is the large card when repair orders are waiting. An RO is waiting when Tekmetric currently has a Verify label, or when its estimate GP per hour is under the shared minimum ($150 in `reader/shop_targets.json`). A rate that has not been read is shown as not graded and is not counted as low. Next to it: month-to-date gross profit against $66,000 overhead with the day-13 marker, sales pace (today against $3,000, or the week against $60,000), and this week's shop GP/hr ($150 floor, $190 goal). Color is only for a figure that needs a look. Needs Attention, aged WIP, GP flags, billed hours, car count, ARO, hours per RO, the recovery grid, labor, A/R, technician bars, the sales trend, webhook signals, and Ask Delta AI stay on that screen under **More stats**, collapsed until opened. Nothing was removed.
