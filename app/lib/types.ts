@@ -244,6 +244,7 @@ export type VerificationRecord = {
   amount: number;
   section: string;
   diagnosedAt: string;
+  firstSeenAt?: string | null;
   verifyLabelSeenAt: string | null;
   status: "pending" | "verified" | "cleared";
   verifiedAt: string | null;

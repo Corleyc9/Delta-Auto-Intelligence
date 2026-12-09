@@ -176,8 +176,9 @@ async function applyWebhookSideEffects(
           INSERT INTO ro_verification_cycles
             (ro_number, customer, vehicle, service_writer, detail_url, amount, section,
              diagnosed_at, verify_label_seen_at, status, last_seen_at,
-             current_label, current_label_read_at, current_label_source, queue_origin)
-          VALUES (?, ?, ?, ?, ?, ?, 'work-in-progress', ?, ?, 'pending', ?, ?, ?, 'webhook', 'verify-label')
+             current_label, current_label_read_at, current_label_source, queue_origin, first_seen_at)
+          VALUES (?, ?, ?, ?, ?, ?, 'work-in-progress', ?, ?, 'pending', ?, ?, ?, 'webhook', 'verify-label',
+            COALESCE((SELECT MIN(COALESCE(NULLIF(first_seen_at, ''), diagnosed_at)) FROM ro_verification_cycles WHERE ro_number = ?), ?))
         `).bind(
           effect.roNumber,
           effect.customer || "Unknown",
@@ -189,6 +190,8 @@ async function applyWebhookSideEffects(
           occurredAt,
           occurredAt,
           effect.label,
+          occurredAt,
+          effect.roNumber,
           occurredAt,
         ).run();
         applied.push("verification_enroll");

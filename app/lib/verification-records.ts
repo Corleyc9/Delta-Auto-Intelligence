@@ -10,6 +10,7 @@ export function verificationRecord(row: Record<string, unknown>): VerificationRe
     vehicle: String(row.vehicle), serviceWriter: String(row.service_writer),
     detailUrl: String(row.detail_url || ""), amount: Number(row.amount) || 0,
     section: String(row.section), diagnosedAt: String(row.diagnosed_at),
+    firstSeenAt: row.first_seen_at ? String(row.first_seen_at) : null,
     verifyLabelSeenAt: row.verify_label_seen_at ? String(row.verify_label_seen_at) : null,
     status: String(row.status) as VerificationRecord["status"],
     verifiedAt: row.verified_at ? String(row.verified_at) : null,

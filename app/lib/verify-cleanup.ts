@@ -1,7 +1,10 @@
+import { centralCalendarDay } from "./calendar.ts";
 import { gpPerHourBand } from "./goals.ts";
 import {
   confirmedCurrentLabel,
+  cycleSeenAt,
   gradedGpPerHour,
+  isBeforeVerifyCutoff,
   isIncomingVerifyLabel,
   isLowGpPerHour,
   knownGpPerHour,
@@ -48,6 +51,8 @@ export type PendingCleanupRow = {
   currentLabelReadAt: string | null;
   estimateGpPerHour: number | null;
   queueOrigin: string;
+  diagnosedAt: string;
+  firstSeenAt: string;
 };
 
 export type LowGpClear = {
@@ -67,13 +72,17 @@ export type ClearPlanItem = PendingCleanupRow & {
 };
 
 export function centralDay(now = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Chicago",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(now);
+  return centralCalendarDay(now);
 }
+
+/** History note for the 2026-12-09 Verify reset. The wording stays fixed. */
+export const VERIFY_RESET_NOTE = "reset 2026-12-09: older than 3 days, no Verify label";
+
+/** The reset compares this column. No Tekmetric created date is stored. */
+export const VERIFY_RESET_DATE_FIELD = "diagnosed_at" as const;
+
+export const VERIFY_RESET_DATE_DETAIL =
+  "No repair-order created date is stored. diagnosed_at is when this cycle first entered Verify (enteredQueueAt). When first_seen_at is stored and earlier, that time is used.";
 
 export function autoClearNote(day: string): string {
   return `auto-cleared ${day}: no Verify label in Tekmetric`;
@@ -115,8 +124,14 @@ export function planVerifyCleanup(input: {
 }
 
 const PENDING_SQL = `SELECT id, ro_number, customer, vehicle, service_writer, amount,
-  current_label, current_label_source, current_label_read_at, estimate_gp_per_hour, queue_origin
+  current_label, current_label_source, current_label_read_at, estimate_gp_per_hour, queue_origin,
+  diagnosed_at, first_seen_at
   FROM ro_verification_cycles WHERE status = 'pending' ORDER BY diagnosed_at ASC, id ASC`;
+
+const POLICY_READ_SQL = `SELECT not_graded_before FROM verify_queue_policy WHERE id = 1`;
+
+const POLICY_WRITE_SQL = `INSERT INTO verify_queue_policy (id, not_graded_before, updated_at) VALUES (1, ?, ?)
+  ON CONFLICT(id) DO UPDATE SET not_graded_before = excluded.not_graded_before, updated_at = excluded.updated_at`;
 
 const BOARD_SQL = `SELECT repair_orders_json FROM job_board_snapshots
   WHERE repair_orders_json <> '[]'
@@ -145,6 +160,8 @@ function pendingRow(row: Record<string, unknown>): PendingCleanupRow {
     currentLabelReadAt: row.current_label_read_at ? String(row.current_label_read_at) : null,
     estimateGpPerHour: knownGpPerHour(Number.isFinite(gp) ? gp : null),
     queueOrigin: String(row.queue_origin || ""),
+    diagnosedAt: String(row.diagnosed_at || ""),
+    firstSeenAt: String(row.first_seen_at || ""),
   };
 }
 
@@ -263,6 +280,127 @@ export async function runVerifyCleanup(db: CleanupDb, now = new Date()): Promise
   };
 }
 
+export function keepCreatedSinceDay(value: unknown): string | null {
+  const day = String(value || "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
+}
+
+/** Empty until the reset runs. A bad or missing table reads as no cutoff. */
+export async function readNotGradedBefore(db: CleanupDb): Promise<string | null> {
+  try {
+    const row = await db.prepare(POLICY_READ_SQL).first<{ not_graded_before?: string }>();
+    return keepCreatedSinceDay(row?.not_graded_before);
+  } catch {
+    return null;
+  }
+}
+
+export async function storeNotGradedBefore(db: CleanupDb, day: string, nowIso: string): Promise<void> {
+  await db.prepare(POLICY_WRITE_SQL).bind(day, nowIso).run();
+}
+
+export function planVerifyReset(input: {
+  pending: PendingCleanupRow[];
+  boardLabels: ReadonlyMap<string, string>;
+  audits: Array<{ roNumber?: string | number | null; grossProfitPerHour?: number | null }>;
+  keepCreatedSince: string;
+}): { clear: ClearPlanItem[]; keepRecent: PendingCleanupRow[]; keepVerifyLabel: PendingCleanupRow[] } {
+  const clear: ClearPlanItem[] = [];
+  const keepRecent: PendingCleanupRow[] = [];
+  const keepVerifyLabel: PendingCleanupRow[] = [];
+  for (const row of input.pending) {
+    const gp = gradedGpPerHour(row.roNumber, input.audits, row.estimateGpPerHour);
+    if (!isBeforeVerifyCutoff(cycleSeenAt(row), input.keepCreatedSince)) {
+      keepRecent.push(row);
+      continue;
+    }
+    const label = confirmedCurrentLabel(row, input.boardLabels);
+    if (label.confirmed && isIncomingVerifyLabel(label.label)) {
+      keepVerifyLabel.push(row);
+      continue;
+    }
+    clear.push({
+      ...row,
+      gpPerHour: gp,
+      low: isLowGpPerHour(gp),
+      note: VERIFY_RESET_NOTE,
+    });
+  }
+  return { clear, keepRecent, keepVerifyLabel };
+}
+
+export type VerifyResetReport = {
+  ok: true;
+  mode: "reset";
+  day: string;
+  keepCreatedSince: string;
+  dateField: typeof VERIFY_RESET_DATE_FIELD;
+  dateFieldDetail: string;
+  cleared: number;
+  kept: number;
+  keptByReason: { recent: number; verifyLabel: number };
+  lowGpCleared: LowGpClear[];
+};
+
+/**
+ * One-time clear of pending Verify cycles first seen before keepCreatedSince,
+ * unless Tekmetric currently confirms an incoming Verify label.
+ * Safe to run again: only pending rows are closed, and the cutoff stays stored
+ * so an older not-graded cycle does not rejoin the queue.
+ * Does not approve, authorize, send, or pay.
+ */
+export async function runVerifyReset(db: CleanupDb, keepCreatedSince: string, now = new Date()): Promise<VerifyResetReport> {
+  const day = centralDay(now);
+  const nowIso = now.toISOString();
+  await storeNotGradedBefore(db, keepCreatedSince, nowIso);
+  const [pendingResult, boardRow, auditRow] = await Promise.all([
+    db.prepare(PENDING_SQL).all<Record<string, unknown>>(),
+    db.prepare(BOARD_SQL).first<{ repair_orders_json?: string }>(),
+    db.prepare(AUDIT_SQL).first<{ audits_json?: string }>(),
+  ]);
+  const pending = (pendingResult.results ?? []).map(pendingRow);
+  const plan = planVerifyReset({
+    pending,
+    boardLabels: parseBoardLabels(boardRow?.repair_orders_json),
+    audits: parseAuditGp(auditRow?.audits_json),
+    keepCreatedSince,
+  });
+  let cleared = 0;
+  const lowGpCleared: LowGpClear[] = [];
+  for (const item of plan.clear) {
+    const result = await db.prepare(`UPDATE ro_verification_cycles SET
+      status = 'cleared', verified_at = ?, verified_by = 'reset', verification_note = ?,
+      estimate_gp_per_hour = CASE WHEN ? IS NULL THEN estimate_gp_per_hour ELSE ? END
+      WHERE id = ? AND status = 'pending'`)
+      .bind(nowIso, VERIFY_RESET_NOTE, item.gpPerHour, item.gpPerHour, item.id)
+      .run();
+    const changes = Number(result.meta?.changes || 0);
+    if (!changes) continue;
+    cleared += changes;
+    const flagged = lowGpClear(item);
+    if (flagged) lowGpCleared.push(flagged);
+  }
+  if (lowGpCleared.length) {
+    console.info(`verify reset low-gp ${lowGpCleared.map((item) => `${item.roNumber} ${item.gradeNote}`).join(", ")}`);
+  }
+  const keptByReason = {
+    recent: plan.keepRecent.length,
+    verifyLabel: plan.keepVerifyLabel.length,
+  };
+  return {
+    ok: true,
+    mode: "reset",
+    day,
+    keepCreatedSince,
+    dateField: VERIFY_RESET_DATE_FIELD,
+    dateFieldDetail: VERIFY_RESET_DATE_DETAIL,
+    cleared,
+    kept: keptByReason.recent + keptByReason.verifyLabel,
+    keptByReason,
+    lowGpCleared,
+  };
+}
+
 type AuditGrade = {
   roNumber?: string | number | null;
   customer?: string | null;
@@ -276,9 +414,11 @@ type AuditGrade = {
  * Remember graded GP on pending cycles, and open a cycle for a current low-GP
  * estimate that was never queued. An auto-cleared RO is not put back; if GP
  * is learned later, the low-GP phrase is added to the note so the flag list
- * still shows it.
+ * still shows it. After the reset cutoff is stored, an RO first seen before
+ * that day is not opened again for low GP. A Verify label can still open one.
  */
 export async function enrollLowGpEstimates(db: CleanupDb, audits: AuditGrade[], nowIso: string): Promise<number> {
+  const cutoff = await readNotGradedBefore(db);
   let enrolled = 0;
   for (const audit of audits) {
     const ro = normalizeRoNumber(audit.roNumber);
@@ -309,10 +449,19 @@ export async function enrollLowGpEstimates(db: CleanupDb, audits: AuditGrade[], 
       }
       continue;
     }
+    if (cutoff) {
+      const prior = await db.prepare(
+        `SELECT MIN(COALESCE(NULLIF(first_seen_at, ''), diagnosed_at)) AS seen
+         FROM ro_verification_cycles WHERE ro_number = ?`,
+      ).bind(ro).first<{ seen?: string | null }>();
+      // A blank prior means this RO has never been queued. That is a new RO.
+      if (prior?.seen && isBeforeVerifyCutoff(String(prior.seen), cutoff)) continue;
+    }
     await db.prepare(`INSERT INTO ro_verification_cycles
       (ro_number, customer, vehicle, service_writer, detail_url, amount, section,
-       diagnosed_at, verify_label_seen_at, status, last_seen_at, estimate_gp_per_hour, estimate_gp_read_at, queue_origin)
-      VALUES (?, ?, ?, ?, ?, 0, 'estimates', ?, NULL, 'pending', ?, ?, ?, 'low-gp')`)
+       diagnosed_at, verify_label_seen_at, status, last_seen_at, estimate_gp_per_hour, estimate_gp_read_at, queue_origin, first_seen_at)
+      VALUES (?, ?, ?, ?, ?, 0, 'estimates', ?, NULL, 'pending', ?, ?, ?, 'low-gp',
+        COALESCE((SELECT MIN(COALESCE(NULLIF(first_seen_at, ''), diagnosed_at)) FROM ro_verification_cycles WHERE ro_number = ?), ?))`)
       .bind(
         ro,
         String(audit.customer || "Unknown").slice(0, 200),
@@ -322,6 +471,8 @@ export async function enrollLowGpEstimates(db: CleanupDb, audits: AuditGrade[], 
         nowIso,
         nowIso,
         gp,
+        nowIso,
+        ro,
         nowIso,
       )
       .run();

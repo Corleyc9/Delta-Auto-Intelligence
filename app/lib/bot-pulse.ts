@@ -7,6 +7,7 @@ import {
 } from "./goals.ts";
 import { hoursSoldFromStored, RECENT_SHOP_SNAPSHOTS_SQL, selectStoredSnapshot, type StoredSnapshot } from "./snapshot-read.ts";
 import { loadVerificationRecords } from "./verification-records.ts";
+import { readNotGradedBefore } from "./verify-cleanup.ts";
 import {
   gradeNoteFor,
   parseBoardOrders,
@@ -127,6 +128,7 @@ export type BotPulseInput = {
   dailyDays: DailySalesDay[];
   hoursByDate: Array<{ date: string; hoursSold: number | null }>;
   lastBusinessDaySnapshot: DailySalesDay | null;
+  notGradedBefore?: string | null;
 };
 
 function reasonJoin(parts: Array<string | null | undefined>): string | null {
@@ -267,6 +269,7 @@ export function buildBotPulse(input: BotPulseInput): BotPulse {
       input.records,
       input.auditsReadable ? input.audits : [],
       input.boardOrders ?? [],
+      input.notGradedBefore,
     ).map((record) => verifyItem(record)),
     breakEven: {
       grossProfit,
@@ -324,7 +327,7 @@ function hoursRows(rows: Array<Record<string, unknown>>) {
 /** Read the stored rows the dashboard already shows. Selects only. */
 export async function loadBotPulse(db: BotPulseDb, today: string, monthStart: string): Promise<Omit<BotPulseInput, "today" | "week">> {
   const lastDate = previousBusinessDay(today);
-  const [records, auditRow, boardRow, recent, daily, hours, lastBusiness] = await Promise.all([
+  const [records, auditRow, boardRow, recent, daily, hours, lastBusiness, notGradedBefore] = await Promise.all([
     loadVerificationRecords(db),
     db.prepare(TICKET_AUDIT_SQL).first<{ audits_json?: string }>(),
     db.prepare(JOB_BOARD_SQL).first<{ repair_orders_json?: string }>(),
@@ -332,6 +335,7 @@ export async function loadBotPulse(db: BotPulseDb, today: string, monthStart: st
     db.prepare(MONTH_DAILY_SNAPSHOT_SQL).bind(monthStart, today).all<Record<string, unknown>>(),
     db.prepare(MONTH_DAILY_HOURS_SQL).bind(monthStart, today).all<Record<string, unknown>>(),
     db.prepare(MONTH_DAILY_SNAPSHOT_SQL).bind(lastDate, lastDate).all<Record<string, unknown>>(),
+    readNotGradedBefore(db),
   ]);
   const audits = readAudits(auditRow?.audits_json);
   const recentRows = recent.results ?? [];
@@ -346,5 +350,6 @@ export async function loadBotPulse(db: BotPulseDb, today: string, monthStart: st
     dailyDays: collapseDailyRows(daily.results ?? []),
     hoursByDate: hoursRows(hours.results ?? []),
     lastBusinessDaySnapshot: lastDays[0] ?? null,
+    notGradedBefore,
   };
 }

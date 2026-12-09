@@ -34,7 +34,15 @@ export const roVerificationCycles = sqliteTable("ro_verification_cycles", {
   estimateGpPerHour: real("estimate_gp_per_hour"),
   estimateGpReadAt: text("estimate_gp_read_at"),
   queueOrigin: text("queue_origin").notNull().default(""),
+  firstSeenAt: text("first_seen_at"),
 }, (table) => [index("ro_verification_status_idx").on(table.status, table.diagnosedAt)]);
+
+/** One row. not_graded_before is the Central day from the v1.6.50 Verify reset. Empty means the gate is off. */
+export const verifyQueuePolicy = sqliteTable("verify_queue_policy", {
+  id: integer("id").primaryKey(),
+  notGradedBefore: text("not_graded_before").notNull().default(""),
+  updatedAt: text("updated_at").notNull().default(""),
+});
 
 export const tekmetricLabelJobs = sqliteTable("tekmetric_label_jobs", {
   id: integer("id").primaryKey({ autoIncrement: true }),

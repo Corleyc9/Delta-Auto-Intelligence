@@ -1,6 +1,7 @@
 import { requireApiUser } from "@/app/chatgpt-auth";
 import { enqueueTekmetricVerifyLabelJob, resolveTekmetricVerifyLabel } from "@/app/lib/tekmetric-verify-label";
 import { loadVerificationRecords, verificationRecord } from "@/app/lib/verification-records";
+import { readNotGradedBefore } from "@/app/lib/verify-cleanup";
 import { ensureSchema } from "@/db/ensure-schema";
 import { runtimeEnv } from "@/app/lib/runtime";
 
@@ -9,7 +10,11 @@ export async function GET() {
   if (auth instanceof Response) return auth;
   const env = await runtimeEnv();
   await ensureSchema(env.DB);
-  return Response.json({ records: await loadVerificationRecords(env.DB) });
+  const [records, notGradedBefore] = await Promise.all([
+    loadVerificationRecords(env.DB),
+    readNotGradedBefore(env.DB),
+  ]);
+  return Response.json({ records, notGradedBefore });
 }
 
 export async function PATCH(request: Request) {

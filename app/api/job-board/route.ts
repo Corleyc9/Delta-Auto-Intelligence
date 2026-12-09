@@ -138,11 +138,12 @@ export async function POST(request: Request) {
     if (!pendingId && verifyTagged) {
       statements.push(env.DB.prepare(`INSERT INTO ro_verification_cycles
         (ro_number, customer, vehicle, service_writer, detail_url, amount, section,
-         diagnosed_at, verify_label_seen_at, status, last_seen_at, queue_origin)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'verify-label')`)
+         diagnosed_at, verify_label_seen_at, status, last_seen_at, queue_origin, first_seen_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'verify-label',
+          COALESCE((SELECT MIN(COALESCE(NULLIF(first_seen_at, ''), diagnosed_at)) FROM ro_verification_cycles WHERE ro_number = ?), ?))`)
         .bind(order.roNumber, order.customer, order.vehicle, order.serviceWriter,
           order.detailUrl, order.amount, order.section, capturedAt,
-          capturedAt, capturedAt));
+          capturedAt, capturedAt, order.roNumber, capturedAt));
       // The id is not known until the batch runs. The metadata update below is
       // intentionally skipped for this new row because the insert already has it.
     } else if (pendingId) {

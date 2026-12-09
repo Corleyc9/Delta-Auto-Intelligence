@@ -38,6 +38,9 @@ DEFAULT_SYNC_MINUTES = 8
 DEFAULT_FULL_REPORT_MINUTES = 20
 DEFAULT_WIP_AUDIT_MINUTES = 60
 DEFAULT_VEHICLE_HISTORY_MODE = "overnight"
+# Off-board Verify label reads open repair-order pages. The shop reader only
+# reads recent ROs, so this stays off unless a config explicitly turns it on.
+DEFAULT_VERIFY_OFFBOARD_LABEL_CHECKS = False
 VEHICLE_HISTORY_BATCH_MINUTES = 20
 OVERNIGHT_START_HOUR = 22  # 10:00 PM America/Chicago
 OVERNIGHT_END_HOUR = 6  # 6:00 AM America/Chicago
@@ -78,11 +81,19 @@ class Config:
     full_report_minutes: int = DEFAULT_FULL_REPORT_MINUTES
     wip_audit_minutes: int = DEFAULT_WIP_AUDIT_MINUTES
     vehicle_history_mode: str = DEFAULT_VEHICLE_HISTORY_MODE
+    verify_offboard_label_checks: bool = DEFAULT_VERIFY_OFFBOARD_LABEL_CHECKS
 
 
 def save_config(config: Config) -> None:
     ROOT.mkdir(parents=True, exist_ok=True)
     CONFIG_PATH.write_text(json.dumps(asdict(config), indent=2), encoding="utf-8")
+
+
+def normalize_verify_offboard_label_checks(value: object) -> bool:
+    """Default off. Only an explicit true/on/yes/1 enables opening repair-order pages."""
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def normalize_vehicle_history_mode(value: str | None) -> str:
@@ -130,6 +141,9 @@ def upgrade_loaded_config(raw: dict) -> dict:
         data[key] = max(1, minutes)
     data["vehicle_history_mode"] = normalize_vehicle_history_mode(
         data.get("vehicle_history_mode")
+    )
+    data["verify_offboard_label_checks"] = normalize_verify_offboard_label_checks(
+        data.get("verify_offboard_label_checks", DEFAULT_VERIFY_OFFBOARD_LABEL_CHECKS)
     )
     return data
 

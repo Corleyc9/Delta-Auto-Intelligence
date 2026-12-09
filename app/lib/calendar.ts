@@ -30,6 +30,19 @@ export function isoDate(year: number, month: number, day: number) {
   return new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10);
 }
 
+/** Calendar day in America/Chicago, as YYYY-MM-DD. */
+export function centralCalendarDay(date = new Date()): string {
+  const parts = centralDateParts(date);
+  return isoDate(parts.year, parts.month, parts.day);
+}
+
+/** Central calendar day for an ISO timestamp. Empty when the timestamp cannot be read. */
+export function centralCalendarDayOf(iso: string): string {
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return "";
+  return centralCalendarDay(new Date(parsed));
+}
+
 export function dashboardRanges() {
   const central = centralDateParts();
   const today = new Date(Date.UTC(central.year, central.month - 1, central.day));

@@ -12,12 +12,14 @@ from config import (
     DEFAULT_FULL_REPORT_MINUTES,
     DEFAULT_SYNC_MINUTES,
     DEFAULT_VEHICLE_HISTORY_MODE,
+    DEFAULT_VERIFY_OFFBOARD_LABEL_CHECKS,
     DEFAULT_WIP_AUDIT_MINUTES,
     OVERNIGHT_END_HOUR,
     OVERNIGHT_START_HOUR,
     Config,
     config_from_dict,
     normalize_vehicle_history_mode,
+    normalize_verify_offboard_label_checks,
     upgrade_loaded_config,
     vehicle_history_allowed,
 )
@@ -67,6 +69,29 @@ class CadenceDefaultTests(unittest.TestCase):
         self.assertIsInstance(config, Config)
         self.assertEqual(config.sync_minutes, DEFAULT_SYNC_MINUTES)
         self.assertEqual(config.vehicle_history_mode, "overnight")
+        self.assertFalse(config.verify_offboard_label_checks)
+        self.assertFalse(DEFAULT_VERIFY_OFFBOARD_LABEL_CHECKS)
+
+    def test_offboard_verify_label_check_stays_off_unless_explicit(self) -> None:
+        self.assertFalse(normalize_verify_offboard_label_checks(None))
+        self.assertFalse(normalize_verify_offboard_label_checks(""))
+        self.assertFalse(normalize_verify_offboard_label_checks("false"))
+        self.assertFalse(normalize_verify_offboard_label_checks("off"))
+        self.assertTrue(normalize_verify_offboard_label_checks(True))
+        self.assertTrue(normalize_verify_offboard_label_checks("yes"))
+        missing = config_from_dict({
+            "dashboard_url": "https://example.test",
+            "reader_api_key": "key",
+            "sites_machine_token": "token",
+        })
+        self.assertFalse(missing.verify_offboard_label_checks)
+        enabled = config_from_dict({
+            "dashboard_url": "https://example.test",
+            "reader_api_key": "key",
+            "sites_machine_token": "token",
+            "verify_offboard_label_checks": "on",
+        })
+        self.assertTrue(enabled.verify_offboard_label_checks)
 
 
 class VehicleHistoryWindowTests(unittest.TestCase):

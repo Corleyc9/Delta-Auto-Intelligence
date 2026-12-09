@@ -114,6 +114,8 @@ test("ensureSchema adds Tekmetric label columns on an existing verification tabl
   assert.ok(columns.includes("current_label_source"));
   assert.ok(columns.includes("estimate_gp_per_hour"));
   assert.ok(columns.includes("queue_origin"));
+  assert.ok(columns.includes("first_seen_at"));
+  assert.ok(columnNames(sqlite, "verify_queue_policy").includes("not_graded_before"));
   assert.ok(columnNames(sqlite, "tekmetric_label_jobs").includes("target_label"));
 });
 

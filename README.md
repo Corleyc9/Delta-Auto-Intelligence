@@ -114,15 +114,35 @@ Dashboard **Verified** still saves immediately (including when the shop PC is of
 
 After deploy, reinstall the reader ZIP from the dashboard so the shop PC loop actually claims these jobs.
 
+## Verify queue reset (v1.6.50)
+
+On 12/9/2026 the Verify screen is cleared down to two kinds of repair orders: ones first seen in Verify on or after 2026-12-06 Central, and ones Tekmetric currently confirms as Verify, Verify Parts&Labor, or Verify Parts/Labor. Everything else that is still pending is cleared, including rows whose label was never confirmed. Cleared rows stay in history with the note `reset 2026-12-09: older than 3 days, no Verify label`.
+
+No repair-order created date is stored. The reset uses `diagnosed_at`, the time the cycle first entered Verify (the same moment the pulse shows as `enteredQueueAt`). A later cycle for that RO uses `first_seen_at` when that earlier time is stored.
+
+```
+POST /api/verifications/cleanup
+Authorization: Bearer $TECH_BOARD_BOT_KEY
+Content-Type: application/json
+
+{"mode":"reset","keepCreatedSince":"2026-12-06"}
+```
+
+A dashboard login works in place of the bearer key. The call is safe to repeat. The response counts `cleared` and `keptByReason` (`recent`, `verifyLabel`) and lists `lowGpCleared` for cleared ROs whose known GP/hr is under $150. It stores the cutoff, so an older not-graded cycle does not come back. A new RO from today still joins Verify when it has a Verify label or its GP/hr is under $150. The call does not approve, authorize, send, or pay.
+
+The off-board label check that opens repair-order pages is off unless `verify_offboard_label_checks` is true in the reader config. The default is false. Reinstall the reader ZIP so the shop PC picks that up. The reader still does not open old backlog ROs.
+
+A POST with no body still runs the v1.6.49 clear: only a confirmed label that is not Verify.
+
 ## Verify queue cleanup (v1.6.49)
 
 Pending cycles used to stay open until someone clicked Verified, including ROs that no longer have a Verify label. The clear closes those cycles without deleting them.
 
 An RO is cleared only when its **current** Tekmetric label is known and is not Verify, Verify Parts&Labor, or Verify Parts/Labor. Current means the RO is on the latest Job Board snapshot, the reader opened that repair order and read the chip, or a label webhook stored the chip. The old diagnosis-watch label is not used. If the label is not confirmed, the RO stays in the queue and the response counts it as skipped.
 
-`POST /api/verifications/cleanup` with a dashboard login, or `Authorization: Bearer $TECH_BOARD_BOT_KEY`. The reader runs the same clear after each ticket audit and after each batch of off-board label reads (about 8 ROs per loop). It is safe to run more than once. `lowGpCleared` in the response, and `lowGpFlagged` on later runs, lists cleared backlog ROs whose known estimate GP/hr is under the shared minimum, with a note like `low GP/hr $120.50`. The worker log line starts with `verify cleanup low-gp`. Repair orders opened for low GP after this release stay in the queue. The clear never approves, authorizes, sends, or pays.
+`POST /api/verifications/cleanup` with a dashboard login, or `Authorization: Bearer $TECH_BOARD_BOT_KEY`, and no reset mode. The reader runs the same clear after each ticket audit. It is safe to run more than once. `lowGpCleared` in the response, and `lowGpFlagged` on later runs, lists cleared backlog ROs whose known estimate GP/hr is under the shared minimum, with a note like `low GP/hr $120.50`. The worker log line starts with `verify cleanup low-gp`. Repair orders opened for low GP after this release stay in the queue. The clear never approves, authorizes, sends, or pays.
 
-Reinstall the reader ZIP so off-board ROs get a real label and GP/hr read. The hourly ticket audit only grades estimates and WIP that are on the Job Board; everyone else stays not graded until that direct read. Digits-only RO matching still joins an audit row when the RO is in it (`RO#38775` and `38775`).
+The hourly ticket audit only grades estimates and WIP that are on the Job Board. Digits-only RO matching still joins an audit row when the RO is in it (`RO#38775` and `38775`). Opening other repair-order pages for a label read is off in v1.6.50 unless the reader config sets `verify_offboard_label_checks` to true.
 
 ## Tekmetric Custom Integration (webhooks)
 
