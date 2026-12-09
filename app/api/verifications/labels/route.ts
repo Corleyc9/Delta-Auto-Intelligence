@@ -1,6 +1,6 @@
 import { runtimeEnv } from "@/app/lib/runtime";
-import { runVerifyCleanup, storeVerifyLabelReads, type LabelRead } from "@/app/lib/verify-cleanup";
-import { isRepairOrderDetailUrl, normalizeRoNumber } from "@/app/lib/verify-queue";
+import { readNotGradedBefore, runVerifyCleanup, storeVerifyLabelReads, type LabelRead } from "@/app/lib/verify-cleanup";
+import { cycleSeenAt, isBeforeVerifyCutoff, isRepairOrderDetailUrl, normalizeRoNumber } from "@/app/lib/verify-queue";
 import { ensureSchema } from "@/db/ensure-schema";
 
 const BATCH = 8;
@@ -11,21 +11,23 @@ function readerAuthorized(request: Request, env: Record<string, unknown>): boole
 }
 
 /**
- * Repair orders the reader should open and read.
- * Only pending cycles that are not on the latest Job Board and do not already
- * have a direct page read. The board itself is the label for ROs still on it.
+ * Repair orders the reader may open and read, and only when its off-board
+ * check is turned on. Pending cycles that are not on the latest Job Board,
+ * do not already have a direct page read, and were first seen on or after
+ * the reset cutoff. Older cycles are not listed. The reader default is off.
  */
 export async function GET(request: Request) {
   const env = await runtimeEnv();
   if (!readerAuthorized(request, env)) return Response.json({ error: "Unauthorized reader" }, { status: 401 });
   await ensureSchema(env.DB);
-  const [pending, boardRow] = await Promise.all([
-    env.DB.prepare(`SELECT ro_number, detail_url, current_label_source, diagnosed_at
+  const [pending, boardRow, notGradedBefore] = await Promise.all([
+    env.DB.prepare(`SELECT ro_number, detail_url, current_label_source, diagnosed_at, first_seen_at
       FROM ro_verification_cycles WHERE status = 'pending'
       ORDER BY diagnosed_at ASC, id ASC`).all<Record<string, unknown>>(),
     env.DB.prepare(`SELECT repair_orders_json FROM job_board_snapshots
       WHERE repair_orders_json <> '[]'
       ORDER BY captured_at DESC, id DESC LIMIT 1`).first<{ repair_orders_json?: string }>(),
+    readNotGradedBefore(env.DB),
   ]);
   const onBoard = new Set<string>();
   try {
@@ -45,6 +47,11 @@ export async function GET(request: Request) {
     const roNumber = normalizeRoNumber(row.ro_number);
     if (!roNumber || onBoard.has(roNumber)) continue;
     if (String(row.current_label_source || "") === "ro-page") continue;
+    const seen = cycleSeenAt({
+      diagnosedAt: String(row.diagnosed_at || ""),
+      firstSeenAt: row.first_seen_at ? String(row.first_seen_at) : "",
+    });
+    if (isBeforeVerifyCutoff(seen, notGradedBefore)) continue;
     const detailUrl = String(row.detail_url || "");
     if (!isRepairOrderDetailUrl(detailUrl)) continue;
     checks.push({ roNumber, detailUrl });

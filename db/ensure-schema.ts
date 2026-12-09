@@ -65,7 +65,13 @@ const TABLE_STATEMENTS = [
     current_label_source TEXT NOT NULL DEFAULT '',
     estimate_gp_per_hour REAL,
     estimate_gp_read_at TEXT,
-    queue_origin TEXT NOT NULL DEFAULT ''
+    queue_origin TEXT NOT NULL DEFAULT '',
+    first_seen_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS verify_queue_policy (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    not_graded_before TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
   )`,
   `CREATE INDEX IF NOT EXISTS ro_verification_status_idx
     ON ro_verification_cycles (status, diagnosed_at DESC)`,
@@ -329,6 +335,7 @@ const ALTER_STATEMENTS = [
   `ALTER TABLE ro_verification_cycles ADD COLUMN estimate_gp_per_hour REAL`,
   `ALTER TABLE ro_verification_cycles ADD COLUMN estimate_gp_read_at TEXT`,
   `ALTER TABLE ro_verification_cycles ADD COLUMN queue_origin TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE ro_verification_cycles ADD COLUMN first_seen_at TEXT`,
 ];
 
 const schemaJobs = new WeakMap<object, Promise<void>>();

@@ -1,16 +1,20 @@
+import { centralCalendarDayOf } from "./calendar.ts";
 import { GP_PER_HOUR_MINIMUM } from "./goals.ts";
 
 /**
- * Verify queue membership (v1.6.49).
+ * Verify queue membership (v1.6.50).
  *
  * An RO is waiting in Verify when either:
  * - Tekmetric's current custom label is an incoming Verify label, or
  * - its estimate GP per labor hour is known and under the shared minimum
  *   in reader/shop_targets.json.
  *
- * A missing rate is not low. Those ROs stay visible as not graded when the
- * current label has not been confirmed, so a stale backlog is not hidden
- * and is not treated as under the minimum.
+ * A missing rate is not low. A cycle whose label is not confirmed stays
+ * visible as not graded, except cycles first seen before the stored reset
+ * cutoff. That cutoff is written by POST /api/verifications/cleanup
+ * {"mode":"reset"}. Those older cycles stay out unless the current label
+ * is a confirmed incoming Verify label. Cycles first seen on or after the
+ * cutoff follow the normal rule.
  *
  * GP matching: the hourly ticket audit only opens estimates and WIP that are
  * on the Job Board right now. Older pending cycles are absent from that
@@ -124,6 +128,30 @@ export function confirmedCurrentLabel(
   return { confirmed: false, label: "" };
 }
 
+/**
+ * True when this cycle was first seen before the stored reset cutoff.
+ * No cutoff means the gate is off. A blank timestamp counts as before the
+ * cutoff once one is stored, so an undated backlog row does not stay waiting.
+ */
+export function isBeforeVerifyCutoff(seenAt: string | null | undefined, cutoff: string | null | undefined): boolean {
+  if (!cutoff || !/^\d{4}-\d{2}-\d{2}$/.test(cutoff)) return false;
+  const day = centralCalendarDayOf(String(seenAt || ""));
+  if (!day) return true;
+  return day < cutoff;
+}
+
+/**
+ * When the cycle was first seen. diagnosed_at is enteredQueueAt.
+ * first_seen_at is that same moment copied onto a later cycle for the RO.
+ * The earlier of the two wins. There is no Tekmetric created-date column.
+ */
+export function cycleSeenAt(row: { diagnosedAt?: string | null; firstSeenAt?: string | null }): string {
+  const first = String(row.firstSeenAt || "").trim();
+  const entered = String(row.diagnosedAt || "").trim();
+  if (first && entered) return first < entered ? first : entered;
+  return first || entered;
+}
+
 export function verifyQueueMembership(input: {
   status: string;
   labelConfirmed: boolean;
@@ -178,6 +206,8 @@ type QueueRecord = {
   currentLabelSource?: string | null;
   currentLabelReadAt?: string | null;
   estimateGpPerHour?: number | null;
+  diagnosedAt?: string | null;
+  firstSeenAt?: string | null;
 };
 
 export type VerifyQueueEntry<T> = T & {
@@ -190,6 +220,7 @@ export function selectVerifyQueue<T extends QueueRecord>(
   records: T[],
   audits: Array<{ roNumber?: string | number | null; grossProfitPerHour?: number | null }>,
   boardOrders: Array<{ roNumber?: string | number | null; label?: string | null }>,
+  notGradedBefore?: string | null,
 ): Array<VerifyQueueEntry<T>> {
   const board = boardLabelMap(boardOrders);
   const queue: Array<VerifyQueueEntry<T>> = [];
@@ -203,6 +234,15 @@ export function selectVerifyQueue<T extends QueueRecord>(
       gpPerHour: gp,
     });
     if (!membership.include || !membership.reason) continue;
+    // Old ungraded and old low-GP cycles stay out after the reset.
+    // A confirmed Verify label still belongs, and a cycle first seen on or
+    // after the cutoff follows the normal rule.
+    if (
+      (membership.reason === "notGraded" || membership.reason === "lowGp")
+      && isBeforeVerifyCutoff(cycleSeenAt(record), notGradedBefore)
+    ) {
+      continue;
+    }
     queue.push({
       ...record,
       queueReason: membership.reason,

@@ -106,6 +106,7 @@ export default function Home() {
   const [repairOrders, setRepairOrders] = useState<RepairOrder[]>([]);
   const [soldHoursThisWeek, setSoldHoursThisWeek] = useState(0);
   const [verificationRecords, setVerificationRecords] = useState<VerificationRecord[]>([]);
+  const [notGradedBefore, setNotGradedBefore] = useState<string | null>(null);
   const [warrantyClaims, setWarrantyClaims] = useState<WarrantyClaim[]>([]);
   const [warrantyView, setWarrantyView] = useState<"open" | "submitted" | "paid" | "all">("open");
   const [warrantySaving, setWarrantySaving] = useState<string | null>(null);
@@ -404,8 +405,15 @@ export default function Home() {
   function refreshVerifications() {
     return fetch("/api/verifications", { cache: "no-store" })
       .then((response) => response.ok ? response.json() : null)
-      .then((payload) => setVerificationRecords(payload?.records ?? []))
-      .catch(() => setVerificationRecords([]));
+      .then((payload) => {
+        setVerificationRecords(payload?.records ?? []);
+        const cutoff = String(payload?.notGradedBefore || "");
+        setNotGradedBefore(/^\d{4}-\d{2}-\d{2}$/.test(cutoff) ? cutoff : null);
+      })
+      .catch(() => {
+        setVerificationRecords([]);
+        setNotGradedBefore(null);
+      });
   }
 
   function refreshWarrantyClaims() {
@@ -691,7 +699,7 @@ export default function Home() {
     .sort((a, b) => b.ageDays - a.ageDays);
   const jobCategories = Array.from(new Set(repairOrders.map((item) => item.category))).sort();
   const jobWriters = Array.from(new Set(repairOrders.map((item) => item.serviceWriter))).sort();
-  const verifyQueue = selectVerifyQueue(verificationRecords, ticketAudits, repairOrders);
+  const verifyQueue = selectVerifyQueue(verificationRecords, ticketAudits, repairOrders, notGradedBefore);
   const verificationHistory = verificationRecords.filter((item) => item.status === "verified" || item.status === "cleared");
   const visibleVerificationRecords = verificationView === "pending" ? verifyQueue : verificationHistory;
   const criticalJobs = repairOrders.filter((item) => item.section === "work-in-progress" && item.ageDays >= 7).length;

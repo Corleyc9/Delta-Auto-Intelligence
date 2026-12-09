@@ -3091,9 +3091,13 @@ def post_verify_label_reads(config: Config, reads: list[dict]) -> dict:
 def sync_verify_label_checks(context, config: Config) -> int:
     """Confirm labels for pending Verify ROs that are not on the Job Board.
 
-    Opens each repair-order page and reads the header chip and GP/hr.
+    Off unless verify_offboard_label_checks is true. The default is false, so
+    the reader does not open old or backlog repair orders. When the flag is
+    on, it opens only the repair orders the dashboard lists.
     Does not approve, authorize, send, or pay.
     """
+    if not config.verify_offboard_label_checks:
+        return 0
     try:
         checks = fetch_verify_label_checks(config)
     except Exception as exc:
@@ -3801,6 +3805,7 @@ def run(config: Config) -> None:
         last_schedule_hour_key: str | None = None
         last_full_report_sync: datetime | None = None
         history_pause_logged = False
+        label_check_off_logged = False
         log(
             "Cadence: "
             f"Job Board {config.sync_minutes} min, "
@@ -3874,15 +3879,23 @@ def run(config: Config) -> None:
                     cycle_attention = (status_for_site(job_signin_exc.site), str(job_signin_exc))
                 except Exception as job_exc:
                     log(f"Job Board sync failed: {job_exc}")
-                try:
-                    label_checks = sync_verify_label_checks(context, config)
-                    if label_checks:
-                        log(f"Read current labels on {label_checks} Verify-queue repair orders")
-                except NeedsSignInError as label_check_signin:
-                    log(f"Verify label check needs sign-in: {label_check_signin}")
-                    cycle_attention = (status_for_site(label_check_signin.site), str(label_check_signin))
-                except Exception as label_check_exc:
-                    log(f"Verify label check failed: {label_check_exc}")
+                if config.verify_offboard_label_checks:
+                    try:
+                        label_checks = sync_verify_label_checks(context, config)
+                        if label_checks:
+                            log(f"Read current labels on {label_checks} Verify-queue repair orders")
+                    except NeedsSignInError as label_check_signin:
+                        log(f"Verify label check needs sign-in: {label_check_signin}")
+                        cycle_attention = (status_for_site(label_check_signin.site), str(label_check_signin))
+                    except Exception as label_check_exc:
+                        log(f"Verify label check failed: {label_check_exc}")
+                elif not label_check_off_logged:
+                    log(
+                        "Off-board Verify label check is off "
+                        "(verify_offboard_label_checks=false). "
+                        "The reader does not open old repair orders."
+                    )
+                    label_check_off_logged = True
                 if vehicle_history_allowed(config.vehicle_history_mode):
                     history_pause_logged = False
                     if (

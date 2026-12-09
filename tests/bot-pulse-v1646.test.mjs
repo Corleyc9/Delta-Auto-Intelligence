@@ -97,7 +97,7 @@ test("verify queue membership and GP lookup are the Verify screen's", () => {
   assert.equal(verifyQueueGpPerHour("2", audits), 0);
   const page = src("../app/page.tsx");
   const view = src("../app/components/views/VerifyQueueView.tsx");
-  assert.match(page, /selectVerifyQueue\(verificationRecords, ticketAudits, repairOrders\)/);
+  assert.match(page, /selectVerifyQueue\(verificationRecords, ticketAudits, repairOrders, notGradedBefore\)/);
   assert.match(view, /lowGpPhrase\(shownGp\)/);
   assert.match(view, /gpPerHourBand\(shownGp\)/);
 });
