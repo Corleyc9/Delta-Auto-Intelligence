@@ -1,3 +1,4 @@
+import { readLatestJobBoard } from "@/app/lib/latest-job-board";
 import { runtimeEnv } from "@/app/lib/runtime";
 import { readNotGradedBefore, runVerifyCleanup, storeVerifyLabelReads, type LabelRead } from "@/app/lib/verify-cleanup";
 import { cycleSeenAt, isBeforeVerifyCutoff, isRepairOrderDetailUrl, normalizeRoNumber } from "@/app/lib/verify-queue";
@@ -24,9 +25,7 @@ export async function GET(request: Request) {
     env.DB.prepare(`SELECT ro_number, detail_url, current_label_source, diagnosed_at, first_seen_at
       FROM ro_verification_cycles WHERE status = 'pending'
       ORDER BY diagnosed_at ASC, id ASC`).all<Record<string, unknown>>(),
-    env.DB.prepare(`SELECT repair_orders_json FROM job_board_snapshots
-      WHERE repair_orders_json <> '[]'
-      ORDER BY captured_at DESC, id DESC LIMIT 1`).first<{ repair_orders_json?: string }>(),
+    readLatestJobBoard<{ repair_orders_json?: string }>(env.DB),
     readNotGradedBefore(env.DB),
   ]);
   const onBoard = new Set<string>();

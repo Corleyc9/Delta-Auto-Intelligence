@@ -1,5 +1,6 @@
 // D1 persistence for the Tech Board. Tables are also created lazily (house style),
 // matching drizzle/0001_tech_board.sql.
+import { readLatestJobBoard } from "../lib/latest-job-board.ts";
 import { jobsFromPayload, normalizeJobs } from "./ro-jobs";
 import { ensureEvents, recordTekmetricChanges } from "./events";
 import { sendInstant } from "./teams-notify";
@@ -355,8 +356,7 @@ export async function loadSyncedRos(db: D1) {
 }
 
 export async function latestOrders(db: D1): Promise<BoardRepairOrder[]> {
-  const row = await db.prepare(`SELECT repair_orders_json FROM job_board_snapshots WHERE repair_orders_json <> '[]'
-    ORDER BY captured_at DESC, id DESC LIMIT 1`).first<Record<string, unknown>>().catch(() => null);
+  const row = await readLatestJobBoard(db).catch(() => null);
   return row ? JSON.parse(String(row.repair_orders_json)) : [];
 }
 
@@ -397,7 +397,7 @@ export async function recomputeTechBoard(db: D1, orders?: BoardRepairOrder[], no
         job.placedBy, job.status, job.inDiagBlock ? 1 : 0, job.startedAt, job.updatedAt, job.title, job.note,
         job.custom ? 1 : 0, job.hidden ? 1 : 0, job.durationOverrideMinutes, job.custom ? job.linkedRo : null, job.carriedOver ? 1 : 0, job.roNumber, job.jobName, job.jobOrder, job.loggedSeconds ?? null, job.apptKey ?? null, job.apptInfo ?? null, job.autoPlaced ? 1 : 0, job.needsPlacing ?? null, job.jobDetail ?? null, job.techMismatch ?? null));
   }
-  await db.batch(statements);
+  for (let i = 0; i < statements.length; i += 40) await db.batch(statements.slice(i, i + 40));
   await logAutoPlacements(db, priorJobs, jobs, techs, now.toISOString()).catch(() => undefined);
   await logTekTechSync(db, priorJobs, jobs, now.toISOString()).catch(() => undefined);
   return jobs;

@@ -73,8 +73,8 @@ function insertCycle(sqlite, ro, diagnosedAt, extra = {}) {
     );
 }
 
-test("build is v1.6.50 and the GP bands and labor rate are unchanged", async () => {
-  assert.equal(APP_VERSION, "v1.6.50");
+test("build is v1.6.50 or later and the GP bands and labor rate are unchanged", async () => {
+  assert.match(APP_VERSION, /^v1\.6\.(50|[5-9]\d)$/);
   assert.equal(GP_PER_HOUR_MINIMUM, 150);
   assert.equal(GP_PER_HOUR_GOAL, 190);
   assert.equal(shopTargets.gpPerHourMinimum, 150);

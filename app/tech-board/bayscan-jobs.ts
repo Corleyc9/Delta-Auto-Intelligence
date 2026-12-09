@@ -14,7 +14,8 @@ type Bucket = { put?: (key: string, value: Uint8Array, options?: { httpMetadata?
 
 export const MAX_BAYSCAN_ATTACH_ATTEMPTS = 6;
 export const STALE_BAYSCAN_CLAIM_MS = 15 * 60 * 1000;
-export const DEFAULT_BAYSCAN_CLAIM_LIMIT = 4;
+/** One scan is a report plus up to 4 photos. One claim has to take all of them. 10 is the cap. */
+export const DEFAULT_BAYSCAN_CLAIM_LIMIT = 10;
 
 export type BayScanAttachJob = {
   id: number; roNumber: string; scanId: number; filename: string; fileKey: string; contentType: string;

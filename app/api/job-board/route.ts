@@ -4,6 +4,7 @@ import { isIncomingVerifyLabel } from "@/app/lib/verify-queue";
 import { ensureSchema } from "@/db/ensure-schema";
 import { runtimeEnv } from "@/app/lib/runtime";
 import { sanitizeReaderJob } from "@/app/tech-board/job-detail";
+import { PRUNE_JOB_BOARD_SQL, readLatestJobBoard } from "@/app/lib/latest-job-board";
 import { initializeTechBoard, recomputeTechBoard, saveTekSchedule } from "@/app/tech-board/store";
 
 type RepairOrder = {
@@ -42,11 +43,7 @@ export async function GET() {
   if (auth instanceof Response) return auth;
   const env = await runtimeEnv();
   await ensureSchema(env.DB);
-  const row = await env.DB.prepare(`
-    SELECT repair_orders_json, captured_at FROM job_board_snapshots
-    WHERE repair_orders_json <> '[]'
-    ORDER BY captured_at DESC, id DESC LIMIT 1
-  `).first<Record<string, unknown>>();
+  const row = await readLatestJobBoard<Record<string, unknown>>(env.DB);
   const weekKey = reportingWeekKey(new Date());
   const eventRows = await env.DB.prepare(`SELECT ro_number, customer, vehicle, hours_delta, captured_at
     FROM ro_sold_hours_events_v2 WHERE week_key = ? ORDER BY captured_at DESC, id DESC`)
@@ -178,11 +175,12 @@ export async function POST(request: Request) {
       sold_hours = MAX(ro_sold_hours_watch_v2.sold_hours, excluded.sold_hours), last_seen_at = excluded.last_seen_at`)
       .bind(order.roNumber, order.soldHours, capturedAt));
   }
-  if (statements.length) await env.DB.batch(statements);
+  for (let i = 0; i < statements.length; i += 40) await env.DB.batch(statements.slice(i, i + 40));
   await env.DB.prepare(`
     INSERT INTO job_board_snapshots (repair_orders_json, captured_at)
     VALUES (?, ?)
   `).bind(JSON.stringify(repairOrders), capturedAt).run();
+  await env.DB.prepare(PRUNE_JOB_BOARD_SQL).run();
   // v1.6.8: Tekmetric's schedule (reader 2.1+). Missing = not read this sync → keep the last stored schedule.
   if (Array.isArray(body.appointments)) {
     try {
