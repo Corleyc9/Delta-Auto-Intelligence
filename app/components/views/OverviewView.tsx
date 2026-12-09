@@ -126,6 +126,7 @@ export default function OverviewView() {
   const problemCount = Number(criticalJobs || 0) + Number(warningJobs || 0) + Number(auditCritical || 0);
   const gpOffTarget = gpPercent < 60;
   const lowGp = lowGpBeforeSend(verifyQueue || [], ticketAudits || []);
+  const notGraded = (verifyQueue || []).filter((item: { gradedGpPerHour?: number | null }) => item.gradedGpPerHour == null).length;
   const verifyWaiting = verifyQueue.length;
   const openVerify = () => setNav("Verify Queue");
   const openWeekly = () => setNav("Weekly");
@@ -171,6 +172,11 @@ export default function OverviewView() {
             {lowGp > 0 && (
               <span className="glance-note urgent">
                 {lowGp} under {money.format(GP_PER_HOUR_MINIMUM)} GP/hr.
+              </span>
+            )}
+            {notGraded > 0 && (
+              <span className="glance-note">
+                {notGraded} not graded.
               </span>
             )}
           </div>

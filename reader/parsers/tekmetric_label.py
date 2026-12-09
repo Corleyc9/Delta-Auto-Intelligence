@@ -19,6 +19,17 @@ def normalize_label(value: str) -> str:
     return re.sub(r"[\s/]+", " ", value or "").strip().casefold()
 
 
+def pick_known_label(texts: list[str], known: list[str] | tuple[str, ...]) -> str:
+    """Return the shop's spelling of the first known label in texts. Empty when none match."""
+    known_map = {item.casefold(): item for item in known if item}
+    for text in texts:
+        cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
+        hit = known_map.get(cleaned.casefold())
+        if hit:
+            return hit
+    return ""
+
+
 def labels_match(left: str, right: str) -> bool:
     a = normalize_label(left)
     b = normalize_label(right)

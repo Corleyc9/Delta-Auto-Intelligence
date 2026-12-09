@@ -110,6 +110,10 @@ test("ensureSchema adds Tekmetric label columns on an existing verification tabl
   const columns = columnNames(sqlite, "ro_verification_cycles");
   assert.ok(columns.includes("tekmetric_label_status"));
   assert.ok(columns.includes("tekmetric_label_target"));
+  assert.ok(columns.includes("current_label"));
+  assert.ok(columns.includes("current_label_source"));
+  assert.ok(columns.includes("estimate_gp_per_hour"));
+  assert.ok(columns.includes("queue_origin"));
   assert.ok(columnNames(sqlite, "tekmetric_label_jobs").includes("target_label"));
 });
 

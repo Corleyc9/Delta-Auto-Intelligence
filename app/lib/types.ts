@@ -245,11 +245,15 @@ export type VerificationRecord = {
   section: string;
   diagnosedAt: string;
   verifyLabelSeenAt: string | null;
-  status: "pending" | "verified";
+  status: "pending" | "verified" | "cleared";
   verifiedAt: string | null;
   verifiedBy: string | null;
   verificationNote: string;
   lastSeenAt: string;
+  currentLabel: string;
+  currentLabelReadAt: string | null;
+  currentLabelSource: string;
+  estimateGpPerHour: number | null;
   tekmetricLabelStatus: "" | "pending" | "claimed" | "synced" | "failed";
   tekmetricLabelTarget: string;
   tekmetricLabelError: string;

@@ -1,4 +1,5 @@
 import { requireApiUser } from "@/app/chatgpt-auth";
+import { enrollLowGpEstimates, runVerifyCleanup } from "@/app/lib/verify-cleanup";
 import { ensureSchema } from "@/db/ensure-schema";
 import { runtimeEnv } from "@/app/lib/runtime";
 
@@ -121,5 +122,12 @@ export async function POST(request: Request) {
     INSERT INTO ticket_audit_snapshots (report_date, audits_json, captured_at)
     VALUES (?, ?, ?)
   `).bind(body.reportDate, JSON.stringify(audits), capturedAt).run();
-  return Response.json({ ok: true, count: audits.length, capturedAt }, { status: 201 });
+  let cleanup = null;
+  try {
+    await enrollLowGpEstimates(env.DB, audits, capturedAt);
+    cleanup = await runVerifyCleanup(env.DB, new Date(capturedAt));
+  } catch (error) {
+    console.error("verify cleanup after ticket audit failed", error instanceof Error ? error.message : "error");
+  }
+  return Response.json({ ok: true, count: audits.length, capturedAt, verifyCleanup: cleanup }, { status: 201 });
 }

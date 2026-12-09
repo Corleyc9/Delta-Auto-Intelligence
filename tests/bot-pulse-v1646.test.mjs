@@ -97,9 +97,9 @@ test("verify queue membership and GP lookup are the Verify screen's", () => {
   assert.equal(verifyQueueGpPerHour("2", audits), 0);
   const page = src("../app/page.tsx");
   const view = src("../app/components/views/VerifyQueueView.tsx");
-  assert.match(page, /pendingVerificationRecords\(verificationRecords\)/);
-  assert.match(view, /verifyQueueGpPerHour\(roNumber, audits\)/);
-  assert.match(view, /gpPerHourBand\(gpPerHour\)/);
+  assert.match(page, /selectVerifyQueue\(verificationRecords, ticketAudits, repairOrders\)/);
+  assert.match(view, /lowGpPhrase\(shownGp\)/);
+  assert.match(view, /gpPerHourBand\(shownGp\)/);
 });
 
 test("pulse reuses the roll-up pace and does not invent missing days", () => {
@@ -167,7 +167,8 @@ test("pulse reuses the roll-up pace and does not invent missing days", () => {
   assert.equal(good.band, "good");
   assert.equal(good.writer, "Ava");
   assert.equal(good.estimateTotal, 900);
-  assert.equal(good.reason, null);
+  assert.equal(good.reason, "notGraded");
+  assert.equal(good.gradeNote, null);
   const caution = pulse.verifyQueue.find((item) => item.roNumber === "4412");
   assert.equal(caution.band, "caution");
   assert.equal(caution.gpPerHour, 160);
@@ -175,12 +176,14 @@ test("pulse reuses the roll-up pace and does not invent missing days", () => {
   const low = pulse.verifyQueue.find((item) => item.roNumber === "4413");
   assert.equal(low.band, "low");
   assert.equal(low.gpPerHour, 149.99);
+  assert.equal(low.reason, "lowGp");
+  assert.equal(low.gradeNote, "low GP/hr $149.99");
   const unread = pulse.verifyQueue.find((item) => item.roNumber === "4415");
   assert.equal(unread.gpPerHour, null);
   assert.equal(unread.band, "not read");
   assert.equal(unread.enteredQueueAt, null);
-  assert.match(unread.reason, /Not in the latest ticket audit/);
-  assert.match(unread.reason, /not stored/);
+  assert.equal(unread.reason, "notGraded");
+  assert.equal(unread.gradeNote, "not graded");
 
   assert.equal(pulse.breakEven.grossProfit, rollup.breakEven.storedGrossProfit);
   assert.equal(pulse.breakEven.grossProfit, 18000);
@@ -354,8 +357,7 @@ test("snapshot selection stays newest-period-first and the pulse route only read
   assert.match(route, /buildBotPulse/);
   assert.doesNotMatch(route, /requireApiUser|ensureSchema|fetch\(|tekmetric|INSERT|UPDATE|DELETE/i);
   assert.doesNotMatch(loader, /fetch\(|tekmetric|INSERT|UPDATE|DELETE|ensureSchema/i);
-  assert.match(loader, /pendingVerificationRecords/);
-  assert.match(loader, /verifyQueueGpPerHour/);
+  assert.match(loader, /selectVerifyQueue/);
   assert.match(loader, /buildWeeklyRollup/);
   assert.match(loader, /MONTH_DAILY_SNAPSHOT_SQL/);
   assert.match(src("../app/api/verifications/route.ts"), /loadVerificationRecords/);

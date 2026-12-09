@@ -19,6 +19,12 @@ export function verificationRecord(row: Record<string, unknown>): VerificationRe
     tekmetricLabelTarget: String(row.tekmetric_label_target || ""),
     tekmetricLabelError: String(row.tekmetric_label_error || ""),
     tekmetricLabelUpdatedAt: row.tekmetric_label_updated_at ? String(row.tekmetric_label_updated_at) : null,
+    currentLabel: String(row.current_label || ""),
+    currentLabelReadAt: row.current_label_read_at ? String(row.current_label_read_at) : null,
+    currentLabelSource: String(row.current_label_source || ""),
+    estimateGpPerHour: row.estimate_gp_per_hour == null || row.estimate_gp_per_hour === ""
+      ? null
+      : Number(row.estimate_gp_per_hour),
   };
 }
 

@@ -1,5 +1,6 @@
 import { requireApiUser } from "@/app/chatgpt-auth";
 import { isEmptyJobBoard } from "@/app/lib/snapshot-guards";
+import { isIncomingVerifyLabel } from "@/app/lib/verify-queue";
 import { ensureSchema } from "@/db/ensure-schema";
 import { runtimeEnv } from "@/app/lib/runtime";
 import { sanitizeReaderJob } from "@/app/tech-board/job-detail";
@@ -109,10 +110,6 @@ export async function POST(request: Request) {
 
   await ensureSchema(env.DB);
   const capturedAt = body.capturedAt || new Date().toISOString();
-  const watchRows = await env.DB.prepare(`
-    SELECT ro_number, needs_diag_present FROM ro_diagnosis_watch
-  `).all<Record<string, unknown>>();
-  const watched = new Map(watchRows.results.map((row) => [String(row.ro_number), Number(row.needs_diag_present) === 1]));
   const pendingRows = await env.DB.prepare(`
     SELECT id, ro_number FROM ro_verification_cycles WHERE status = 'pending'
   `).all<Record<string, unknown>>();
@@ -131,23 +128,21 @@ export async function POST(request: Request) {
   const daysIntoWeek = Math.max(0, Math.floor((capturedDay.getTime() - weekStart.getTime()) / 86400000));
   const statements = [];
   for (const order of repairOrders) {
-    const label = order.label.toLowerCase();
-    const needsDiag = label.includes("needs diag");
-    const verifyTagged = label === "verify" || label.includes("verify parts&labor") || label.includes("verify parts/labor");
-    const wasNeedsDiag = watched.get(order.roNumber) === true;
-    const diagnosisCompleted = wasNeedsDiag && !needsDiag;
-    let pendingId = pending.get(order.roNumber);
+    const needsDiag = order.label.toLowerCase().includes("needs diag");
+    const verifyTagged = isIncomingVerifyLabel(order.label);
+    const pendingId = pending.get(order.roNumber);
 
-    // A Needs Diag -> no Needs Diag transition creates the required review.
-    // Existing Verify-tagged work is also enrolled on the first scan after rollout.
-    if (!pendingId && (diagnosisCompleted || verifyTagged)) {
+    // v1.6.49: Needs Diag coming off no longer opens a Verify cycle by itself.
+    // A cycle opens when the card currently carries an incoming Verify label.
+    // Low estimate GP/hr is enrolled from the ticket audit, which has the rate.
+    if (!pendingId && verifyTagged) {
       statements.push(env.DB.prepare(`INSERT INTO ro_verification_cycles
         (ro_number, customer, vehicle, service_writer, detail_url, amount, section,
-         diagnosed_at, verify_label_seen_at, status, last_seen_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`)
+         diagnosed_at, verify_label_seen_at, status, last_seen_at, queue_origin)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'verify-label')`)
         .bind(order.roNumber, order.customer, order.vehicle, order.serviceWriter,
           order.detailUrl, order.amount, order.section, capturedAt,
-          verifyTagged ? capturedAt : null, capturedAt));
+          capturedAt, capturedAt));
       // The id is not known until the batch runs. The metadata update below is
       // intentionally skipped for this new row because the insert already has it.
     } else if (pendingId) {

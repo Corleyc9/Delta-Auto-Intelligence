@@ -14,6 +14,7 @@ from parsers.tekmetric_label import (
     is_tekmetric_signin_url,
     label_click_candidates,
     labels_match,
+    pick_known_label,
     repair_order_page_url,
     resolve_verify_label,
 )
@@ -28,6 +29,12 @@ class TekmetricVerifyLabelTests(unittest.TestCase):
         self.assertIn("board=ACTIVE", JOB_BOARD_URL)
         self.assertIn("view=column", JOB_BOARD_URL)
         self.assertIn("/admin/shop/4326/repair-orders", JOB_BOARD_URL)
+
+    def test_header_text_picks_the_shop_label_spelling(self) -> None:
+        self.assertEqual(pick_known_label(["In-Progress"], JOB_BOARD_LABELS), "In-Progress")
+        self.assertEqual(pick_known_label([" verify parts&labor "], JOB_BOARD_LABELS), "Verify Parts&Labor")
+        self.assertEqual(pick_known_label(["Verified / Send Estimate"], JOB_BOARD_LABELS), "")
+        self.assertEqual(pick_known_label(["", "Not a label"], JOB_BOARD_LABELS), "")
 
     def test_devin_wording_matches_shop_chip(self) -> None:
         self.assertTrue(labels_match("verified/ send estimate", "Verified/Send Estimate"))

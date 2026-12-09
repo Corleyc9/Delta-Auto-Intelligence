@@ -65,18 +65,28 @@ No webhook. The assistant polls this feed and posts each event to the **Delta In
 
 See docs/teams-notify.md for what creates events.
 
-## Shop pulse (v1.6.46)
+## Shop pulse (v1.6.49)
 
 `GET /api/tech-board/bot/pulse` is read-only. Same bearer key (`Authorization: Bearer $TECH_BOARD_BOT_KEY`). A missing key is 503. A wrong key is 401. There is no POST.
 
-The call does not claim jobs, change the board, or talk to Tekmetric. It reads the same stored rows the dashboard already shows. A figure the snapshots do not support is `null` with a `reason`. Nothing is estimated, and the response has no keys, PINs, or Tekmetric links.
+The call does not claim jobs, change the board, or talk to Tekmetric. It reads the same stored rows the dashboard already shows. A figure the snapshots do not support is `null` with a `reason` on the roll-up fields. Nothing is estimated, and the response has no keys, PINs, or Tekmetric links.
 
-`asOf` is today's date in Central time. Bands are the shared shop targets: **low** under $150, **caution** from $150 up to but not including $190, **good** at $190 and up, **not read** when the rate was not stored (a stored 0 counts as not read).
+`asOf` is today's date in Central time. Bands are the shared shop targets: **low** under $150, **caution** from $150 up to but not including $190, **good** at $190 and up, **not read** when the rate was not stored (a stored 0 counts as not read). On a verify row, **not read** is the same as not graded: it is not counted as low.
 
 | Field | What it is |
 |---|---|
-| `verifyQueue` | The Verify screen's waiting list (pending only), newest first. Each row: `roNumber`, `customer`, `vehicle`, `writer`, `estimateTotal`, `gpPerHour`, `band`, `enteredQueueAt`. GP/hr is the latest ticket audit for that RO, judged with the same band as the Verify screen. |
+| `verifyQueue` | The same waiting list as the Verify screen, newest first. An RO is on it when Tekmetric's current label is Verify (or Verify Parts&Labor), or when its estimate GP/hr is known and under the shared minimum. A rate that was not read does not count as low. Each row: `roNumber`, `customer`, `vehicle`, `writer`, `estimateTotal`, `gpPerHour`, `band`, `enteredQueueAt`, `reason` (`label`, `lowGp`, `both`, or `notGraded`), `gradeNote` (`low GP/hr $X`, `not graded`, or null). |
 | `breakEven` | Month-to-date gross profit from the daily End of Day snapshots the Weekly roll-up uses. `overhead` is $66,000. `percentCovered` and `remaining` come from that stored gross profit. `markerDay` is 13. `pace` is overhead × min(day, 13) / 13. `paceStatus` is `ahead`, `behind`, or `even`. Days with no snapshot are left out, not filled in. |
 | `lastBusinessDay` | The previous Monday–Friday. `sales`, `grossProfit`, and `versusTarget` (sales minus the $3,000 daily target) are that day's End of Day snapshot. |
 | `shopGpPerHour.weekToDate` | This Wednesday–Tuesday End of Day gross profit ÷ hours sold, when that snapshot is stored. |
 | `shopGpPerHour.monthToDate` | Stored daily gross profit ÷ stored daily hours sold. It stays null when a stored day has no hours. |
+
+## Verify backlog cleanup (v1.6.49)
+
+`POST /api/verifications/cleanup` closes pending Verify cycles whose current Tekmetric label is confirmed and is not an incoming Verify label. The row stays in history with status `cleared` and note `auto-cleared YYYY-MM-DD: no Verify label in Tekmetric` (Central date). It does not delete the row and it does not approve, authorize, send, or pay.
+
+A label counts as current only when the RO is on the latest Job Board snapshot, or the shop reader opened that repair order and posted the chip, or a label webhook stored the chip. `ro_diagnosis_watch` is not used. If the label cannot be confirmed, the RO is left pending and counted in `skipped`.
+
+The response is `{ ok, day, cleared, skipped, kept, lowGpCleared, lowGpFlagged }`. `lowGpCleared` is the ROs this run closed that have a known GP/hr under the shared minimum, each with `roNumber`, `gpPerHour`, and `gradeNote` (`low GP/hr $X`). `lowGpFlagged` is that same list across earlier runs, so a later POST still shows them. Running it again does not clear those rows a second time.
+
+Auth is a dashboard login, or `Authorization: Bearer $TECH_BOARD_BOT_KEY` (503 if the secret is unset, 401 if it is wrong). The shop reader also runs the same clear after each ticket audit and after each label-confirmation batch. Reinstall the reader ZIP after deploy so off-board ROs get a real label read. A Worker deploy by itself does not guess labels.

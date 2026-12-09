@@ -7,7 +7,7 @@ import { SAMPLE_RANGE_DATA, WEEKLY_CAR_GOAL, WEEKLY_HOURS_SOLD_GOAL, WEEKLY_SALE
 import { applyGpPerHourJudgment, replaceGpPerHourCause } from "./lib/gp-hour";
 import type { DailySalesDay } from "./lib/daily-sales";
 import { buildWeeklyRollup } from "./lib/weekly-rollup";
-import { pendingVerificationRecords } from "./lib/verify-queue";
+import { selectVerifyQueue } from "./lib/verify-queue";
 import type {
   AuditDisposition,
   DeltaAiAudit,
@@ -691,8 +691,8 @@ export default function Home() {
     .sort((a, b) => b.ageDays - a.ageDays);
   const jobCategories = Array.from(new Set(repairOrders.map((item) => item.category))).sort();
   const jobWriters = Array.from(new Set(repairOrders.map((item) => item.serviceWriter))).sort();
-  const verifyQueue = pendingVerificationRecords(verificationRecords);
-  const verificationHistory = verificationRecords.filter((item) => item.status === "verified");
+  const verifyQueue = selectVerifyQueue(verificationRecords, ticketAudits, repairOrders);
+  const verificationHistory = verificationRecords.filter((item) => item.status === "verified" || item.status === "cleared");
   const visibleVerificationRecords = verificationView === "pending" ? verifyQueue : verificationHistory;
   const criticalJobs = repairOrders.filter((item) => item.section === "work-in-progress" && item.ageDays >= 7).length;
   const warningJobs = repairOrders.filter((item) => item.section === "work-in-progress" && item.ageDays >= 2).length;

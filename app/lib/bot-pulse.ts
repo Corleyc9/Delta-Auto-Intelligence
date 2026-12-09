@@ -7,13 +7,16 @@ import {
 } from "./goals.ts";
 import { hoursSoldFromStored, RECENT_SHOP_SNAPSHOTS_SQL, selectStoredSnapshot, type StoredSnapshot } from "./snapshot-read.ts";
 import { loadVerificationRecords } from "./verification-records.ts";
-import { pendingVerificationRecords, verifyQueueGpPerHour } from "./verify-queue.ts";
+import {
+  gradeNoteFor,
+  parseBoardOrders,
+  selectVerifyQueue,
+  type VerifyQueueReason,
+} from "./verify-queue.ts";
 import { buildWeeklyRollup, type WeeklyRollupModel } from "./weekly-rollup.ts";
 import type { VerificationRecord } from "./types.ts";
 
 export type PublicGpBand = "low" | "caution" | "good" | "not read";
-
-const NOT_IN_AUDIT = "Not in the latest ticket audit, so this estimate cannot be graded yet.";
 
 export function publicGpBand(band: GpPerHourBand): PublicGpBand {
   return band === "unavailable" ? "not read" : band;
@@ -52,6 +55,12 @@ const TICKET_AUDIT_SQL = `
   ORDER BY captured_at DESC, id DESC LIMIT 1
 `;
 
+const JOB_BOARD_SQL = `
+  SELECT repair_orders_json FROM job_board_snapshots
+  WHERE repair_orders_json <> '[]'
+  ORDER BY captured_at DESC, id DESC LIMIT 1
+`;
+
 export type BotVerifyItem = {
   roNumber: string;
   customer: string;
@@ -61,7 +70,8 @@ export type BotVerifyItem = {
   gpPerHour: number | null;
   band: PublicGpBand;
   enteredQueueAt: string | null;
-  reason: string | null;
+  reason: VerifyQueueReason;
+  gradeNote: string | null;
 };
 
 export type BotPulse = {
@@ -111,6 +121,7 @@ export type BotPulseInput = {
   records: VerificationRecord[];
   audits: Array<{ roNumber?: string; grossProfitPerHour?: number | null }>;
   auditsReadable: boolean;
+  boardOrders: Array<{ roNumber?: string; label?: string }>;
   weeklySnapshot: StoredSnapshot | null;
   dailySnapshot: StoredSnapshot | null;
   dailyDays: DailySalesDay[];
@@ -123,23 +134,10 @@ function reasonJoin(parts: Array<string | null | undefined>): string | null {
   return text || null;
 }
 
-function verifyItem(record: VerificationRecord, audits: BotPulseInput["audits"], auditsReadable: boolean): BotVerifyItem {
+function verifyItem(record: VerificationRecord & { queueReason: VerifyQueueReason; gradedGpPerHour: number | null }): BotVerifyItem {
   const entered = String(record.diagnosedAt || "").trim();
-  const enteredReason = entered ? null : "The time this RO entered the verify queue is not stored.";
-  let gpPerHour: number | null = null;
-  let band: PublicGpBand = "not read";
-  let gpReason: string | null = NOT_IN_AUDIT;
-  if (!auditsReadable) {
-    gpReason = "The latest ticket audit snapshot could not be read.";
-  } else {
-    const raw = verifyQueueGpPerHour(record.roNumber, audits);
-    const judged = gpPerHourBand(raw);
-    if (judged !== "unavailable") {
-      gpPerHour = raw;
-      band = judged;
-      gpReason = null;
-    }
-  }
+  const gpPerHour = record.gradedGpPerHour;
+  const band: PublicGpBand = gpPerHour == null ? "not read" : publicGpBand(gpPerHourBand(gpPerHour));
   return {
     roNumber: record.roNumber,
     customer: record.customer,
@@ -149,7 +147,8 @@ function verifyItem(record: VerificationRecord, audits: BotPulseInput["audits"],
     gpPerHour,
     band,
     enteredQueueAt: entered || null,
-    reason: reasonJoin([gpReason, enteredReason]),
+    reason: record.queueReason,
+    gradeNote: gradeNoteFor(record.queueReason, gpPerHour),
   };
 }
 
@@ -264,7 +263,11 @@ export function buildBotPulse(input: BotPulseInput): BotPulse {
 
   return {
     asOf: input.today,
-    verifyQueue: pendingVerificationRecords(input.records).map((record) => verifyItem(record, input.audits, input.auditsReadable)),
+    verifyQueue: selectVerifyQueue(
+      input.records,
+      input.auditsReadable ? input.audits : [],
+      input.boardOrders ?? [],
+    ).map((record) => verifyItem(record)),
     breakEven: {
       grossProfit,
       overhead: model.breakEven.overhead,
@@ -321,9 +324,10 @@ function hoursRows(rows: Array<Record<string, unknown>>) {
 /** Read the stored rows the dashboard already shows. Selects only. */
 export async function loadBotPulse(db: BotPulseDb, today: string, monthStart: string): Promise<Omit<BotPulseInput, "today" | "week">> {
   const lastDate = previousBusinessDay(today);
-  const [records, auditRow, recent, daily, hours, lastBusiness] = await Promise.all([
+  const [records, auditRow, boardRow, recent, daily, hours, lastBusiness] = await Promise.all([
     loadVerificationRecords(db),
     db.prepare(TICKET_AUDIT_SQL).first<{ audits_json?: string }>(),
+    db.prepare(JOB_BOARD_SQL).first<{ repair_orders_json?: string }>(),
     db.prepare(RECENT_SHOP_SNAPSHOTS_SQL).all<Record<string, unknown>>(),
     db.prepare(MONTH_DAILY_SNAPSHOT_SQL).bind(monthStart, today).all<Record<string, unknown>>(),
     db.prepare(MONTH_DAILY_HOURS_SQL).bind(monthStart, today).all<Record<string, unknown>>(),
@@ -336,6 +340,7 @@ export async function loadBotPulse(db: BotPulseDb, today: string, monthStart: st
     records,
     audits: audits.audits,
     auditsReadable: audits.readable,
+    boardOrders: parseBoardOrders(boardRow?.repair_orders_json),
     weeklySnapshot: selectStoredSnapshot(recentRows, "weekly"),
     dailySnapshot: selectStoredSnapshot(recentRows, "daily"),
     dailyDays: collapseDailyRows(daily.results ?? []),

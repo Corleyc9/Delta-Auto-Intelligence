@@ -158,15 +158,9 @@ async function applyWebhookSideEffects(
     }
 
     if (effect.type === "diagnosis_watch") {
-      const watch = await database.prepare(
-        "SELECT needs_diag_present FROM ro_diagnosis_watch WHERE ro_number = ?",
-      ).bind(effect.roNumber).first<{ needs_diag_present: number }>();
       const pending = await database.prepare(
         "SELECT id FROM ro_verification_cycles WHERE ro_number = ? AND status = 'pending'",
       ).bind(effect.roNumber).first<{ id: number }>();
-      const wasNeedsDiag = Number(watch?.needs_diag_present) === 1;
-      const diagnosisCompleted = wasNeedsDiag && !effect.needsDiag;
-
       await database.prepare(`
         INSERT INTO ro_diagnosis_watch (ro_number, needs_diag_present, last_label, last_seen_at)
         VALUES (?, ?, ?, ?)
@@ -177,12 +171,13 @@ async function applyWebhookSideEffects(
       `).bind(effect.roNumber, effect.needsDiag ? 1 : 0, effect.label, occurredAt).run();
       applied.push("diagnosis_watch");
 
-      if (!pending && (diagnosisCompleted || effect.verifyTagged)) {
+      if (!pending && effect.verifyTagged) {
         await database.prepare(`
           INSERT INTO ro_verification_cycles
             (ro_number, customer, vehicle, service_writer, detail_url, amount, section,
-             diagnosed_at, verify_label_seen_at, status, last_seen_at)
-          VALUES (?, ?, ?, ?, ?, ?, 'work-in-progress', ?, ?, 'pending', ?)
+             diagnosed_at, verify_label_seen_at, status, last_seen_at,
+             current_label, current_label_read_at, current_label_source, queue_origin)
+          VALUES (?, ?, ?, ?, ?, ?, 'work-in-progress', ?, ?, 'pending', ?, ?, ?, 'webhook', 'verify-label')
         `).bind(
           effect.roNumber,
           effect.customer || "Unknown",
@@ -191,7 +186,9 @@ async function applyWebhookSideEffects(
           event.detailUrl,
           effect.amount,
           occurredAt,
-          effect.verifyTagged ? occurredAt : null,
+          occurredAt,
+          occurredAt,
+          effect.label,
           occurredAt,
         ).run();
         applied.push("verification_enroll");
@@ -203,6 +200,9 @@ async function applyWebhookSideEffects(
             service_writer = CASE WHEN ? = 'Unassigned' THEN service_writer ELSE ? END,
             amount = CASE WHEN ? = 0 THEN amount ELSE ? END,
             verify_label_seen_at = CASE WHEN ? = 1 THEN COALESCE(verify_label_seen_at, ?) ELSE verify_label_seen_at END,
+            current_label = CASE WHEN ? = '' THEN current_label ELSE ? END,
+            current_label_read_at = CASE WHEN ? = '' THEN current_label_read_at ELSE ? END,
+            current_label_source = CASE WHEN ? = '' THEN current_label_source ELSE 'webhook' END,
             last_seen_at = ?
           WHERE id = ?
         `).bind(
@@ -211,6 +211,9 @@ async function applyWebhookSideEffects(
           effect.serviceWriter, effect.serviceWriter,
           effect.amount, effect.amount,
           effect.verifyTagged ? 1 : 0, occurredAt,
+          effect.label || "", effect.label || "",
+          effect.label || "", occurredAt,
+          effect.label || "",
           occurredAt, pending.id,
         ).run();
         applied.push("verification_refresh");
