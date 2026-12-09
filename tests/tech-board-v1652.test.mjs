@@ -10,7 +10,8 @@ import {
   PRUNE_JOB_BOARD_SQL,
   pickLatestJobBoard,
 } from "../app/lib/latest-job-board.ts";
-import { BAYSCAN_SQL, listRequestPhotoSeqs, saveScan } from "../app/tech-board/bayscan-store.ts";
+import { BAYSCAN_SQL, ensureBayScanJobShape, listRequestPhotoSeqs, saveScan } from "../app/tech-board/bayscan-store.ts";
+import { DEFAULT_BAYSCAN_CLAIM_LIMIT, claimBayScanAttachJobs } from "../app/tech-board/bayscan-jobs.ts";
 import { getPhotoRequestView, postPhotoBot, postPhotoRequest } from "../app/tech-board/bayscan-photo.ts";
 import { parseScan } from "../app/tech-board/bayscan.ts";
 
@@ -101,6 +102,43 @@ test("photo status returns the stored camera seqs and a fresh claim does not cou
     .bind(staleAt, body.requestId).run();
   await postPhotoBot(database, { action: "claim" }, now);
   assert.ok(database.counts.photoCounts >= 1);
+});
+
+test("a default claim takes a report and four photos, oldest first", async () => {
+  assert.equal(DEFAULT_BAYSCAN_CLAIM_LIMIT, 10);
+  const database = await photoDb();
+  await ensureBayScanJobShape(database);
+  const now = "2026-12-09T16:00:00.000Z";
+  await database.prepare(`INSERT INTO board_bayscan_jobs
+    (scan_id, ro_number, file_key, filename, content_type, kind, status, attempts, next_attempt_at, created_at, updated_at)
+    VALUES (1, '38875', 'r2/report', 'report.pdf', 'application/pdf', 'report', 'pending', 0, '', ?, ?)`).bind(now, now).run();
+  for (let seq = 1; seq <= 4; seq += 1) {
+    await database.prepare(`INSERT INTO board_bayscan_jobs
+      (scan_id, ro_number, file_key, filename, content_type, kind, photo_id, status, attempts, next_attempt_at, created_at, updated_at)
+      VALUES (1, '38875', ?, ?, 'image/jpeg', 'photo', ?, 'pending', 0, '', ?, ?)`).bind(`r2/${seq}`, `cam-${seq}.jpg`, seq, now, now).run();
+  }
+  for (let extra = 0; extra < 7; extra += 1) {
+    await database.prepare(`INSERT INTO board_bayscan_jobs
+      (scan_id, ro_number, file_key, filename, content_type, kind, status, attempts, next_attempt_at, created_at, updated_at)
+      VALUES (?, '38880', 'r2/later', 'later.pdf', 'application/pdf', 'report', 'pending', 0, '', ?, ?)`).bind(2 + extra, now, now).run();
+  }
+  const claimed = await claimBayScanAttachJobs(database, { nowIso: now });
+  assert.equal(claimed.length, 10);
+  assert.deepEqual(claimed.slice(0, 5).map((job) => job.roNumber), ["38875", "38875", "38875", "38875", "38875"]);
+  assert.deepEqual(claimed.map((job) => job.id), [...claimed.map((job) => job.id)].sort((a, b) => a - b));
+  assert.equal(claimed[0].kind, "report");
+  assert.deepEqual(claimed.slice(1, 5).map((job) => job.photoId), [1, 2, 3, 4]);
+  const rest = await claimBayScanAttachJobs(database, { nowIso: now });
+  assert.equal(rest.length, 2);
+  assert.ok(rest.every((job) => job.id > claimed[claimed.length - 1].id));
+});
+
+test("the reader does not ask for fewer than 10 Bay Scan attach jobs", () => {
+  const reader = readFileSync(new URL("../reader/reader.py", import.meta.url), "utf8");
+  for (const call of reader.matchAll(/\/api\/bayscan\/attach[\s\S]{0,500}/g)) {
+    const limit = call[0].match(/["']limit["']\s*:\s*(\d+)/);
+    if (limit) assert.ok(Number(limit[1]) >= 10, `reader Bay Scan claim limit is ${limit[1]}`);
+  }
 });
 
 test("photo lookups that the claim and the board repeat are indexed", () => {

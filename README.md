@@ -103,6 +103,8 @@ The Job Board snapshot table stored a full copy of the board on every reader syn
 
 The photo claim every few seconds listed every open photo request and then counted photos on each one. A fresh request is left alone. Only a request that is old enough to expire is touched. Photo lists for the board read the photos for those scans, not every photo ever stored. The Pi's photo-request status includes `seqs`, the camera numbers already stored (1 bay, 2 door, 3 cam-3, 4 cam-4).
 
+A scan now queues 5 Tekmetric attach jobs (the report and 4 photos). The reader claim default is 10, which is the existing cap, and the jobs still come oldest first. The reader does not send a smaller Bay Scan limit.
+
 ## GM dashboard
 
 Overview is a four-card glance a GM can read without opening anything else. The Verify queue is the large card when repair orders are waiting. An RO is waiting when Tekmetric currently has a Verify label, or when its estimate GP per hour is under the shared minimum ($150 in `reader/shop_targets.json`). A rate that has not been read is shown as not graded and is not counted as low. Next to it: month-to-date gross profit against $66,000 overhead with the day-13 marker, sales pace (today against $3,000, or the week against $60,000), and this week's shop GP/hr ($150 floor, $190 goal). Color is only for a figure that needs a look. Needs Attention, aged WIP, GP flags, billed hours, car count, ARO, hours per RO, the recovery grid, labor, A/R, technician bars, the sales trend, webhook signals, and Ask Delta AI stay on that screen under **More stats**, collapsed until opened. Nothing was removed.
