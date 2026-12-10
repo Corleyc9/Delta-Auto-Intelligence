@@ -21,6 +21,7 @@ import { rowsFromXlsx } from "../app/payroll/xlsx.ts";
 import { callAnalysisCalls, parseCsv, towbookCalls } from "../app/payroll/towbook.ts";
 import { reconcileTows } from "../app/payroll/reconcile.ts";
 import { earnedRatesBefore, overpaymentReport, towBacktest } from "../app/payroll/report.ts";
+import { mergeSettings } from "../app/payroll/store.ts";
 import { emptyWeekState } from "../app/payroll/types.ts";
 
 const history = JSON.parse(readFileSync(new URL("../app/payroll/sheet-history.json", import.meta.url), "utf8"));
@@ -133,13 +134,28 @@ test("on-call classification, holiday default, and commission base", () => {
   const holidays = defaultHolidays();
   assert.equal(settings.holidayCountsAsOnCall, true);
   assert.ok(holidays.some((holiday) => holiday.date === "2026-12-25" && holiday.name === "Christmas"));
-  assert.ok(holidays.some((holiday) => holiday.date === "2026-01-01"));
+  assert.ok(holidays.some((holiday) => holiday.date === "2026-12-24" && holiday.name === "Christmas Eve"));
+  assert.ok(holidays.some((holiday) => holiday.date === "2026-01-01" && holiday.name === "New Year's Day"));
+  assert.ok(holidays.some((holiday) => holiday.date === "2026-07-04" && holiday.name === "Independence Day"));
+  assert.ok(holidays.some((holiday) => holiday.date === "2026-05-25" && holiday.name === "Memorial Day"));
+  assert.ok(holidays.some((holiday) => holiday.date === "2026-09-07" && holiday.name === "Labor Day"));
+  assert.ok(holidays.some((holiday) => holiday.date === "2026-11-26" && holiday.name === "Thanksgiving"));
+  assert.ok(holidays.some((holiday) => holiday.date === "2025-11-27" && holiday.name === "Thanksgiving"));
+  assert.ok(holidays.some((holiday) => holiday.date === "2027-11-25" && holiday.name === "Thanksgiving"));
   assert.equal(classifyCall({ date: "2026-12-04", minute: parseClock("17:00"), hoursClass: "auto", businessHours: hours, holidays, holidayCountsAsOnCall: true }).onCall, false);
   assert.equal(classifyCall({ date: "2026-12-04", minute: parseClock("17:01"), hoursClass: "auto", businessHours: hours, holidays, holidayCountsAsOnCall: true }).onCall, true);
   assert.equal(classifyCall({ date: "2026-12-07", minute: parseClock("07:59"), hoursClass: "auto", businessHours: hours, holidays, holidayCountsAsOnCall: true }).onCall, true);
   assert.equal(classifyCall({ date: "2026-12-07", minute: parseClock("08:00"), hoursClass: "auto", businessHours: hours, holidays, holidayCountsAsOnCall: true }).onCall, false);
   assert.equal(classifyCall({ date: "2026-12-05", minute: parseClock("10:00"), hoursClass: "auto", businessHours: hours, holidays, holidayCountsAsOnCall: true }).onCall, true);
   assert.equal(classifyCall({ date: "2026-07-03", minute: parseClock("10:00"), hoursClass: "auto", businessHours: hours, holidays, holidayCountsAsOnCall: true }).reason, "Shop holiday counts as on-call all day");
+  const thanksgiving = classifyCall({ date: "2026-11-26", minute: parseClock("16:39"), hoursClass: "auto", businessHours: hours, holidays, holidayCountsAsOnCall: true });
+  assert.equal(thanksgiving.onCall, true);
+  assert.equal(thanksgiving.reason, "Shop holiday counts as on-call all day");
+  const zoeCall = payTowCall(call({
+    driverId: "zoe", entryDate: "2026-11-26", minute: parseClock("16:39"), ticketTotal: 100, description: "Thanksgiving",
+  }), settings.drivers.find((driver) => driver.id === "zoe"), settings);
+  assert.equal(zoeCall.onCall, true);
+  assert.equal(zoeCall.commission, 30);
 
   const josh = settings.drivers.find((driver) => driver.id === "josh");
   const night = payTowCall(call({
@@ -222,6 +238,65 @@ test("Towbook rows become on-call commission calls and reconcile against the she
   assert.ok(flags.some((flag) => flag.code === "no_call_with_calls"));
 });
 
+test("manager brackets match Kim's sheet at both ends", () => {
+  function pay(profit) {
+    return calculateWeek({
+      settings,
+      week: { ...emptyWeekState(), manager: { profitSales: profit, partsOther: 0, sublet: 0, rateOverride: null } },
+      hours: {}, priorRates: {}, writerSales: {}, tows: [], today: "2026-12-10",
+    }).manager;
+  }
+  assert.equal(pay(17999.99).bracketRate, 0);
+  assert.equal(pay(18000).bracketRate, 0.01);
+  assert.equal(pay(19994.66).pay, 199.95);
+  assert.equal(pay(19994.66).bracketRate, 0.01);
+  assert.equal(pay(24999.99).bracketRate, 0.01);
+  assert.equal(pay(25000).bracketRate, 0.015);
+  assert.equal(pay(30000).bracketRate, 0.02);
+  assert.equal(pay(35000).bracketRate, 0.025);
+  assert.equal(pay(40000).bracketRate, 0.03);
+  assert.equal(pay(44999.99).bracketRate, 0.03);
+  assert.equal(pay(45000).bracketRate, 0.02);
+  const september = pay(49226.75);
+  assert.equal(september.bracketRate, 0.02);
+  assert.equal(september.pay, 984.54);
+  const replaced = mergeSettings({
+    manager: {
+      name: "Service manager",
+      subtractPartsCost: false,
+      brackets: [
+        { min: 0, max: 17999.99, rate: 0 },
+        { min: 20000, max: 24999.99, rate: 0.01 },
+        { min: 25000, max: 29999.99, rate: 0.015 },
+        { min: 30000, max: 34999.99, rate: 0.02 },
+        { min: 35000, max: 39999.99, rate: 0.025 },
+        { min: 40000, max: null, rate: 0.03 },
+      ],
+    },
+  });
+  assert.equal(replaced.manager.brackets.find((item) => item.min === 18000).rate, 0.01);
+  assert.equal(replaced.manager.brackets.at(-1).rate, 0.02);
+});
+
+test("writer base is the settings default until the week overrides it", () => {
+  const sales = 14071.19 + 27450.3;
+  const commission = money(sales * 0.08);
+  const plain = calculateWeek(techInput({ stacy: 40, andrew: 40, cook: 40 }));
+  assert.equal(plain.writers.baseSalaries, 1880);
+  assert.equal(plain.writers.pool, money(commission - 1880));
+  const week = calculateWeek({
+    ...techInput({ stacy: 40, andrew: 40, cook: 40 }),
+    week: { ...emptyWeekState(), writerBaseSalaries: 1500 },
+  });
+  assert.equal(week.writers.baseSalaries, 1500);
+  assert.equal(week.writers.pool, money(commission - 1500));
+  const high = calculateWeek({
+    ...techInput({ stacy: 40, andrew: 40, cook: 40 }),
+    week: { ...emptyWeekState(), writerBaseSalaries: 1920 },
+  });
+  assert.equal(high.writers.pool, money(commission - 1920));
+});
+
 test("fees are not subtracted and parts cost stays optional", () => {
   const live = { profitSales: 31025.12, partsOther: 40, sublet: 525.12, partsCost: 9100, feesCost: 40, source: "end_of_day_profit_summary" };
   const plain = calculateWeek({ settings, week: emptyWeekState(), hours: {}, priorRates: {}, writerSales: {}, tows: [], today: "2026-12-10", managerLive: live });
@@ -232,6 +307,21 @@ test("fees are not subtracted and parts cost stays optional", () => {
     week: emptyWeekState(), hours: {}, priorRates: {}, writerSales: {}, tows: [], today: "2026-12-10", managerLive: live,
   });
   assert.equal(withParts.manager.partsOther, 9100);
+});
+
+test("Call Analysis xlsx with Towbook x: tags still returns rows", () => {
+  const bytes = new Uint8Array(readFileSync(new URL("./fixtures/call-analysis-prefixed.xlsx", import.meta.url)));
+  const rows = rowsFromXlsx(bytes);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0]["Call Number"], "3511");
+  assert.equal(rows[0].Driver, "ZOE WHITE");
+  assert.equal(rows[0].Dispatched, "2026-11-26 16:39");
+  assert.equal(rows[0]["Towing Services Sub Total"], "228.35");
+  assert.equal(rows[1]["Call Number"], "3509");
+  const imported = callAnalysisCalls(rows, settings, (date) => date);
+  assert.equal(imported.calls.length, 2);
+  assert.equal(imported.calls[0].driverId, "zoe");
+  assert.equal(imported.calls[0].minute, 16 * 60 + 39);
 });
 
 test("Call Analysis xlsx pays Zoe on the towing subtotal only", async () => {

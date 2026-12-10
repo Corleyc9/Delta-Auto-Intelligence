@@ -478,7 +478,7 @@ export function calculateWeek(input: {
   });
   const writerSalesTotal = money(writerPeople.reduce((sum, person) => sum + person.sales, 0));
   const commission = money(writerSalesTotal * (settings.writers.commissionPercent / 100));
-  const baseSalaries = money(settings.writers.baseSalaries + settings.writers.people.reduce((sum, person) => sum + person.baseSalary, 0));
+  const baseSalaries = money((week.writerBaseSalaries ?? settings.writers.baseSalaries) + settings.writers.people.reduce((sum, person) => sum + person.baseSalary, 0));
   const pool = money(commission - baseSalaries);
   const splitTotal = settings.writers.people.reduce((sum, person) => sum + person.splitPercent, 0);
   const writerChecks: PayrollCheck[] = [];
@@ -508,7 +508,7 @@ export function calculateWeek(input: {
   const bracketRate = bracket?.rate ?? 0;
   const managerChecks: PayrollCheck[] = [];
   if (!bracket) {
-    managerChecks.push({ code: "no_bracket", severity: "warning", message: `Profit ${profit} is in a gap in the manager table (the sheet leaves $18,000–$19,999.99 blank). Rate used is 0% until you set one.` });
+    managerChecks.push({ code: "no_bracket", severity: "warning", message: `Profit ${profit} does not fall in a manager bracket. Rate used is 0% until you set one.` });
   }
   if (week.manager.profitSales == null && !live) {
     managerChecks.push({ code: "manual_entry", severity: "warning", message: "Profit sales are not in the Tekmetric snapshot yet. Enter them, or wait for the shop reader to post End of Day / Profit Details." });

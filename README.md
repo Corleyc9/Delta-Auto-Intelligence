@@ -402,6 +402,8 @@ curl -s -X POST -H "Authorization: Bearer $PAYROLL_BOT_KEY" -H "Content-Type: ap
 
 Imported calls are classified as on-call or business hours from the dispatch time, then paid at the driver’s percent. The paper sheet (a photo in Requests, or a row typed on the week) is the reconciliation. Payroll flags a call on the sheet with no Towbook match, a Towbook call missing from the sheet, and a no-call night on a date Towbook shows calls.
 
+Towbook’s Excel file prefixes SpreadsheetML tags with `x:` (`<x:row>`, `<x:c>`, `<x:v>`, `<x:si>`, `<x:t>`, and the same prefix on `workbook.xml` and the workbook rels). The importer ignores that prefix. A Call Analysis export for 6/1–12/6 is 635 data rows.
+
 `POST /api/payroll/towbook` accepts the shop reader (`x-reader-key`), Cfo (`Authorization: Bearer $PAYROLL_BOT_KEY`), or a dashboard session that has also entered the payroll PIN. Body is the `.xlsx` file (`Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`), raw CSV (`text/csv`), `{ "csv": "..." }`, or `{ "rows": [ ... ] }`. The reader key and the Cfo bearer token do not need the PIN. A dashboard login does.
 
 ### Payroll PIN
@@ -416,11 +418,19 @@ Technicians: production = billed hours × the tier rate. The tier is the highest
 
 The workbook’s “hourly holiday = $55.25 / $32.50 / $28.50” labels are hand-rounded ladder rates. The formula in the sheet is `total / 26` (Williams’ typed total 1398.29 ÷ 26 = 53.780…). Payroll uses that average, not the rounded label.
 
-Writers: (sum of Posted sales) × commission % − base salaries, then the split. Default 8% and 70/30. A split that does not add to 100% is flagged.
+Writers: (sum of Posted sales) × commission % − that week’s base salaries, then the split. Default 8% and 70/30. The settings value (default $1,880) is only the starting base. Kim’s sheet changes it week to week ($1,500–$1,920). The week page has **Base salaries this week**. Leave it blank to use the default. Cfo sets the same number on the adjustments endpoint, with no employee:
 
-Manager brackets match the sheet, including the gap from $18,000 to $19,999.99 where the table has no rate (pay uses 0% and a warning). $40,000 and up is 3%. A typed rate that does not match the bracket is flagged.
+```bash
+curl -s -X POST -H "Authorization: Bearer $PAYROLL_BOT_KEY" -H "Content-Type: application/json" \
+  https://YOUR_HOST/api/payroll/bot/adjustments \
+  -d '{"week":"2026-07-09","writerBaseSalaries":1500}'
+```
 
-Tow commission applies only outside business hours. Default business hours are Monday–Friday, 8:00 AM–5:00 PM Central (both ends count as business hours). Weekends, times before 8:00 or after 5:00, and shop holidays are on-call. Holidays count as on-call for the whole day. That switch defaults **on**. The holiday list is editable and starts with the dates the tech sheets actually paid holiday on (New Year’s Day 2026, Memorial Day, July 3–4, Labor Day) plus Christmas 2025, Christmas 2026, and New Year’s Day 2027.
+`{"kind":"writer_base","amount":1500}` inside `items` does the same thing. Send `null` to clear the week and go back to the default. A split that does not add to 100% is flagged.
+
+Manager brackets, from Kim’s sheet: under $18,000 is 0%. $18,000–$24,999.99 is 1% (there is no blank gap at $18,000–$19,999.99; the week of 7/09 paid $19,994.66 × 1% = $199.95). $25,000–$29,999.99 is 1.5%. $30,000–$34,999.99 is 2%. $35,000–$39,999.99 is 2.5%. $40,000–$44,999.99 is 3%. $45,000 and up is 2% (the week of 9/17 paid $49,226.75 × 2% = $984.54 after half-up cent rounding of $984.535). A typed rate that does not match the bracket is flagged.
+
+Tow commission applies only outside business hours. Default business hours are Monday–Friday, 8:00 AM–5:00 PM Central (both ends count as business hours). Weekends, times before 8:00 or after 5:00, and shop holidays are on-call. Holidays count as on-call for the whole day. That switch defaults **on**. The holiday list is editable on the Settings tab (add, rename, or remove a date). The default list for 2025–2027 is New Year’s Day, Memorial Day (last Monday in May), July 4, Labor Day (first Monday in September), Thanksgiving (fourth Thursday in November; 2026-11-26), Christmas Eve, and Christmas Day. July 4, 2026 is a Saturday, so 2026-07-03 is also included because the tech sheets paid that observed day. A call on Thanksgiving during business hours is still on-call: Zoe at 16:39 on 2026-11-26 is on-call.
 
 Each call stores a date and time. The app classifies it, and a manual override can force on-call or business hours. A business-hours call is shown and earns no commission. Commission base = call total − excluded lines. Excluded categories default to storage, fuel surcharge, taxes, and admin fee, and the list is editable. Commission = base × the driver’s percent (Josh 27%, Zoe 30%, both editable). A call can be entered as line items or as a total plus excluded amounts. A commission can also be typed directly for history. A no-call night pays that driver’s stipend (default $50). Other flat add-ons ($25, $100, $150, including weekday) still work.
 

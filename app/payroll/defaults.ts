@@ -1,4 +1,4 @@
-import type { Holiday, PayrollSettings, Tier } from "./types";
+import type { Holiday, ManagerBracket, PayrollSettings, Tier } from "./types";
 
 function ladder(pairs: Array<[number, number]>): Tier[] {
   return pairs.map(([hours, rate]) => ({ hours, rate }));
@@ -129,14 +129,7 @@ export function defaultSettings(): PayrollSettings {
     manager: {
       name: "Service manager",
       subtractPartsCost: false,
-      brackets: [
-        { min: 0, max: 17999.99, rate: 0 },
-        { min: 20000, max: 24999.99, rate: 0.01 },
-        { min: 25000, max: 29999.99, rate: 0.015 },
-        { min: 30000, max: 34999.99, rate: 0.02 },
-        { min: 35000, max: 39999.99, rate: 0.025 },
-        { min: 40000, max: null, rate: 0.03 },
-      ],
+      brackets: managerBrackets(),
     },
     drivers: [
       { id: "josh", name: "Josh", aliases: ["JOSH", "Josh"], commissionPercent: 0.27, noCallNightAmount: 50 },
@@ -158,19 +151,73 @@ export function defaultSettings(): PayrollSettings {
 }
 
 /**
- * Dates the tech sheets actually paid holiday on, plus Christmas and New Year's Day.
- * July 4, 2026 is a Saturday, so the July 9 pay week is the Independence Day week.
- * September notes add holiday hours; Labor Day 2026 is Monday, September 7.
+ * Kim's printed table, with the two ends corrected from the weeks she actually paid.
+ * $18,000–$19,999.99 is 1% (7/09 profit $19,994.66 paid $199.95), not a blank gap.
+ * $40,000–$44,999.99 stays 3%. Above $44,999.99 is 2% (9/17 profit $49,226.75), not 3%.
+ */
+export function managerBrackets(): ManagerBracket[] {
+  return [
+    { min: 0, max: 17999.99, rate: 0 },
+    { min: 18000, max: 24999.99, rate: 0.01 },
+    { min: 25000, max: 29999.99, rate: 0.015 },
+    { min: 30000, max: 34999.99, rate: 0.02 },
+    { min: 35000, max: 39999.99, rate: 0.025 },
+    { min: 40000, max: 44999.99, rate: 0.03 },
+    { min: 45000, max: null, rate: 0.02 },
+  ];
+}
+
+/** The first build stored a blank $18k–$20k gap and 3% with no top. A saved copy of that table is replaced. */
+export function previousManagerBrackets(): ManagerBracket[] {
+  return [
+    { min: 0, max: 17999.99, rate: 0 },
+    { min: 20000, max: 24999.99, rate: 0.01 },
+    { min: 25000, max: 29999.99, rate: 0.015 },
+    { min: 30000, max: 34999.99, rate: 0.02 },
+    { min: 35000, max: 39999.99, rate: 0.025 },
+    { min: 40000, max: null, rate: 0.03 },
+  ];
+}
+
+function isoDate(year: number, month: number, day: number): string {
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function weekday(year: number, month: number, day: number): number {
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+}
+
+function nthWeekday(year: number, month: number, dow: number, n: number): string {
+  const first = weekday(year, month, 1);
+  return isoDate(year, month, 1 + ((dow - first + 7) % 7) + (n - 1) * 7);
+}
+
+function lastWeekday(year: number, month: number, dow: number): string {
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return isoDate(year, month, last - ((weekday(year, month, last) - dow + 7) % 7));
+}
+
+/**
+ * Shop holidays that count as on-call all day. The list is editable on Settings.
+ * Thanksgiving is the fourth Thursday in November. Memorial Day is the last Monday
+ * in May. Labor Day is the first Monday in September. July 4, 2026 is a Saturday,
+ * so that year also includes the observed Friday the tech sheets paid.
  */
 export function defaultHolidays(): Holiday[] {
-  return [
-    { date: "2025-12-25", name: "Christmas", note: "Cook's sheet has a holiday amount beside 2025-12-24." },
-    { date: "2026-01-01", name: "New Year's Day", note: "Williams' week of 2026-01-08 has a $500 holiday line. Cook has holiday pay on that stretch." },
-    { date: "2026-05-25", name: "Memorial Day", note: "Williams' week of 2026-05-28 has a non-zero holiday line." },
-    { date: "2026-07-03", name: "Independence Day (observed)", note: "July 4 2026 is a Saturday. Williams, Cook, and Beau have holiday pay on the week of 2026-07-09." },
-    { date: "2026-07-04", name: "Independence Day", note: "Same July 9 holiday-pay week." },
-    { date: "2026-09-07", name: "Labor Day", note: "September weeks add holiday hours: Williams 12, Cook 8, Beau 8. Butler's holiday hours were paid via salary." },
-    { date: "2026-12-25", name: "Christmas", note: "Shop holiday. The 2026 workbook had not reached this week." },
-    { date: "2027-01-01", name: "New Year's Day", note: "Shop holiday." },
-  ];
+  const years = [2025, 2026, 2027];
+  const holidays: Holiday[] = [];
+  for (const year of years) {
+    holidays.push(
+      { date: isoDate(year, 1, 1), name: "New Year's Day", note: year === 2026 ? "Williams' week of 2026-01-08 has a $500 holiday line. Cook has holiday pay on that stretch." : "Shop holiday." },
+      { date: lastWeekday(year, 5, 1), name: "Memorial Day", note: year === 2026 ? "Williams' week of 2026-05-28 has a non-zero holiday line." : "Last Monday in May." },
+      { date: isoDate(year, 7, 4), name: "Independence Day", note: year === 2026 ? "July 4 2026 is a Saturday. Williams, Cook, and Beau have holiday pay on the week of 2026-07-09." : "Shop holiday." },
+      { date: nthWeekday(year, 9, 1, 1), name: "Labor Day", note: year === 2026 ? "September weeks add holiday hours: Williams 12, Cook 8, Beau 8. Butler's holiday hours were paid via salary." : "First Monday in September." },
+      { date: nthWeekday(year, 11, 4, 4), name: "Thanksgiving", note: "Fourth Thursday in November. The whole day is on-call." },
+      { date: isoDate(year, 12, 24), name: "Christmas Eve", note: year === 2025 ? "Cook's sheet has a holiday amount beside 2025-12-24." : "Shop holiday." },
+      { date: isoDate(year, 12, 25), name: "Christmas", note: year === 2025 ? "Christmas Day." : "Shop holiday." },
+    );
+  }
+  holidays.push({ date: "2026-07-03", name: "Independence Day (observed)", note: "July 4 2026 is a Saturday. Same July 9 holiday-pay week." });
+  holidays.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+  return holidays;
 }

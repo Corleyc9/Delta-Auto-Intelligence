@@ -1,11 +1,16 @@
 import { unzipSync } from "fflate";
 import type { TowbookRow } from "./towbook.ts";
 
+/** Towbook prefixes SpreadsheetML tags (`<x:row>`, `<x:si>`). Office files usually do not. Drop the prefix on the tag name only. */
+function stripTagPrefixes(xml: string): string {
+  return xml.replace(/<(\/?)(?:[A-Za-z_][\w.-]*):/g, "<$1");
+}
+
 function textOf(xml: string, tag: string): string[] {
   const values: string[] = [];
   const pattern = new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, "g");
   let match: RegExpExecArray | null;
-  while ((match = pattern.exec(xml))) values.push(decodeXml(match[1].replace(/<[^>]+>/g, "")));
+  while ((match = pattern.exec(stripTagPrefixes(xml)))) values.push(decodeXml(match[1].replace(/<[^>]+>/g, "")));
   return values;
 }
 
@@ -22,9 +27,10 @@ function columnIndex(cell: string): number {
 
 function sheetRows(xml: string, shared: string[]): string[][] {
   const rows: string[][] = [];
+  const source = stripTagPrefixes(xml);
   const rowPattern = /<row[^>]*r="(\d+)"[^>]*>([\s\S]*?)<\/row>/g;
   let rowMatch: RegExpExecArray | null;
-  while ((rowMatch = rowPattern.exec(xml))) {
+    while ((rowMatch = rowPattern.exec(source))) {
     const line: string[] = [];
     const cellPattern = /<c\b([^>]*)>([\s\S]*?)<\/c>/g;
     let cellMatch: RegExpExecArray | null;
@@ -45,15 +51,22 @@ function sheetRows(xml: string, shared: string[]): string[][] {
 
 function workbookSheets(files: Record<string, Uint8Array>): Array<{ name: string; path: string }> {
   const decoder = new TextDecoder();
-  const workbook = decoder.decode(files["xl/workbook.xml"] || new Uint8Array());
-  const rels = decoder.decode(files["xl/_rels/workbook.xml.rels"] || new Uint8Array());
+  const workbook = stripTagPrefixes(decoder.decode(files["xl/workbook.xml"] || new Uint8Array()));
+  const rels = stripTagPrefixes(decoder.decode(files["xl/_rels/workbook.xml.rels"] || new Uint8Array()));
   const targets = new Map<string, string>();
-  for (const match of rels.matchAll(/Id="([^"]+)"[^>]*Target="([^"]+)"/g)) targets.set(match[1], match[2]);
+  for (const match of rels.matchAll(/<Relationship\b([^>]*)\/?>/g)) {
+    const id = /(?:^|\s)Id="([^"]+)"/.exec(match[1])?.[1];
+    const target = /(?:^|\s)Target="([^"]+)"/.exec(match[1])?.[1];
+    if (id && target) targets.set(id, target);
+  }
   const sheets: Array<{ name: string; path: string }> = [];
-  for (const match of workbook.matchAll(/<sheet\b[^>]*name="([^"]+)"[^>]*r:id="([^"]+)"[^>]*\/>/g)) {
-    const target = targets.get(match[2]) || "";
+  for (const match of workbook.matchAll(/<sheet\b([^>]*)\/?>/g)) {
+    const name = /(?:^|\s)name="([^"]+)"/.exec(match[1])?.[1];
+    const id = /r:id="([^"]+)"/.exec(match[1])?.[1];
+    if (!name || !id) continue;
+    const target = targets.get(id) || "";
     const path = target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`;
-    sheets.push({ name: decodeXml(match[1]), path });
+    sheets.push({ name: decodeXml(name), path });
   }
   return sheets;
 }

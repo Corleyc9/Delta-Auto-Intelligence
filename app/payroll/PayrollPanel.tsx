@@ -212,9 +212,10 @@ function WeekView(props: {
     </article>)}</div>
     <h3 className="payroll-section-title">Service writers</h3>
     <article className="payroll-wide-card">
-      <div className="payroll-card-title"><div><strong>Posted sales × {settings.writers.commissionPercent}% − base salaries</strong><span>Splits {settings.writers.people.map((person) => `${person.splitPercent}%`).join(" / ")}</span></div><b>{money.format(payroll.writers.pool)}</b></div>
+      <div className="payroll-card-title"><div><strong>Posted sales × {settings.writers.commissionPercent}% − base salaries</strong><span>Base {money.format(payroll.writers.baseSalaries)}{week.writerBaseSalaries == null ? " from the default" : " this week"}. Splits {settings.writers.people.map((person) => `${person.splitPercent}%`).join(" / ")}</span></div><b>{money.format(payroll.writers.pool)}</b></div>
       <div className="payroll-result-row">{payroll.writers.people.map((person) => <span key={person.id}>{person.name} {person.salesSource} <b>{money.format(person.sales)}</b> share <b>{money.format(person.share)}</b></span>)}</div>
       <div className="payroll-input-grid">
+        <label>Base salaries this week<input disabled={props.locked} type="number" step="0.01" value={week.writerBaseSalaries ?? ""} placeholder={`Default ${settings.writers.baseSalaries}`} onChange={(event) => patch({ ...week, writerBaseSalaries: event.target.value === "" ? null : Number(event.target.value) })} /></label>
         {settings.writers.people.map((person) => <label key={person.id}>{person.name} sales override<input disabled={props.locked} type="number" step="0.01" value={week.writerSales[person.id] ?? ""} placeholder="Tekmetric Posted" onChange={(event) => { const writerSales = { ...week.writerSales }; if (event.target.value === "") delete writerSales[person.id]; else writerSales[person.id] = Number(event.target.value); patch({ ...week, writerSales }); }} /></label>)}
       </div>
     </article>
@@ -468,7 +469,7 @@ function SettingsForm({ settings, onChange, onSave }: { settings: PayrollSetting
       </div>)}
       <div className="payroll-input-grid">
         <label>Writer commission %<input type="number" step="0.1" value={settings.writers.commissionPercent} onChange={(event) => patch({ writers: { ...settings.writers, commissionPercent: Number(event.target.value) } })} /></label>
-        <label>Combined base salaries<input type="number" step="0.01" value={settings.writers.baseSalaries} onChange={(event) => patch({ writers: { ...settings.writers, baseSalaries: Number(event.target.value) } })} /></label>
+        <label>Default combined base salaries<input type="number" step="0.01" value={settings.writers.baseSalaries} onChange={(event) => patch({ writers: { ...settings.writers, baseSalaries: Number(event.target.value) } })} /></label>
         {settings.writers.people.map((person, index) => <label key={person.id}>{person.name} split %<input type="number" step="0.1" value={person.splitPercent} onChange={(event) => patch({ writers: { ...settings.writers, people: settings.writers.people.map((item, itemIndex) => itemIndex === index ? { ...item, splitPercent: Number(event.target.value) } : item) } })} /></label>)}
       </div>
     </article>

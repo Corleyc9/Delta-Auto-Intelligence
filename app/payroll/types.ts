@@ -135,6 +135,8 @@ export type WeekState = {
   baseHourOverrides: Record<string, number>;
   /** Manual writer sales. Missing key means "use Tekmetric Posted". */
   writerSales: Record<string, number>;
+  /** Combined writer base for this week. Null uses the settings default. */
+  writerBaseSalaries: number | null;
   manager: {
     profitSales: number | null;
     partsOther: number | null;
@@ -193,6 +195,7 @@ export const emptyWeekState = (): WeekState => ({
   hourOverrides: {},
   baseHourOverrides: {},
   writerSales: {},
+  writerBaseSalaries: null,
   manager: { profitSales: null, partsOther: null, sublet: null, rateOverride: null },
   adjustments: [],
 });

@@ -1,7 +1,7 @@
-import { defaultSettings } from "./defaults.ts";
+import { defaultSettings, managerBrackets, previousManagerBrackets } from "./defaults.ts";
 import type { PayrollActor } from "./access.ts";
 import { mergeInvoiceFees, payWeekContaining, type InvoiceFeePatch, type TowCall } from "./engine.ts";
-import { emptyWeekState, type PayrollSettings, type RequestStatus, type WeekState } from "./types.ts";
+import { emptyWeekState, type ManagerBracket, type PayrollSettings, type RequestStatus, type WeekState } from "./types.ts";
 
 export type Sql = {
   prepare(query: string): {
@@ -12,6 +12,15 @@ export type Sql = {
     };
   };
 };
+
+function sameBrackets(left: ManagerBracket[], right: ManagerBracket[]): boolean {
+  return left.length === right.length && left.every((item, index) => item.min === right[index].min && item.max === right[index].max && item.rate === right[index].rate);
+}
+
+function bracketsFrom(stored: ManagerBracket[] | undefined): ManagerBracket[] {
+  if (!stored?.length || sameBrackets(stored, previousManagerBrackets())) return managerBrackets();
+  return stored;
+}
 
 export function mergeSettings(stored: Partial<PayrollSettings> | null | undefined): PayrollSettings {
   const base = defaultSettings();
@@ -25,7 +34,7 @@ export function mergeSettings(stored: Partial<PayrollSettings> | null | undefine
       ...(stored.writers ?? {}),
       people: stored.writers?.people?.length ? stored.writers.people : base.writers.people,
     },
-    manager: { ...base.manager, ...(stored.manager ?? {}), brackets: stored.manager?.brackets?.length ? stored.manager.brackets : base.manager.brackets },
+    manager: { ...base.manager, ...(stored.manager ?? {}), brackets: bracketsFrom(stored.manager?.brackets) },
     technicians: stored.technicians?.length ? stored.technicians : base.technicians,
     drivers: stored.drivers?.length ? stored.drivers : base.drivers,
     holidays: stored.holidays?.length ? stored.holidays : base.holidays,
@@ -44,6 +53,7 @@ export function normalizeWeek(raw: unknown): WeekState {
     hourOverrides: value.hourOverrides ?? {},
     baseHourOverrides: value.baseHourOverrides ?? {},
     writerSales: value.writerSales ?? {},
+    writerBaseSalaries: value.writerBaseSalaries ?? null,
     manager: { ...empty.manager, ...(value.manager ?? {}) },
     adjustments: value.adjustments ?? [],
   };
