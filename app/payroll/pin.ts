@@ -7,6 +7,13 @@ export const PIN_COOKIE = "delta_payroll_session";
 
 export type PinGuard = { failures: number; lockedUntil: number };
 
+/** What the payroll gate should show after GET /api/payroll/session. A failed check is not an enter-PIN screen. */
+export function pinScreenForStatus(status: number, data: { configured?: boolean; source?: string; authenticated?: boolean } | null): "create" | "enter" | "ready" | "error" {
+  if (status < 200 || status >= 300 || !data) return "error";
+  if (!data.configured || data.source === "create") return "create";
+  return data.authenticated ? "ready" : "enter";
+}
+
 export function configuredPin(value: unknown): string {
   const text = typeof value === "string" ? value.trim() : "";
   return /^\d{4,8}$/.test(text) ? text : "";

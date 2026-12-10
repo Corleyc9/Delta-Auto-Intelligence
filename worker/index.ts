@@ -47,7 +47,15 @@ const worker = {
       }, allowedWidths);
     }
 
-    return handler.fetch(request, env, ctx);
+    const response = await handler.fetch(request, env, ctx);
+    const path = url.pathname.replace(/\/$/, "") || "/";
+    if (path === "/payroll" || path.startsWith("/api/payroll")) {
+      const headers = new Headers(response.headers);
+      headers.set("Cache-Control", "private, no-store");
+      headers.set("CDN-Cache-Control", "no-store");
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    }
+    return response;
   },
   /** Cron trigger (wrangler.toml [triggers], every 15 min). Re-matches Bay Scan scans the reader has not synced yet. */
   async scheduled(_event: unknown, env: Env): Promise<void> {

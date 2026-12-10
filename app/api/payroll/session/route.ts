@@ -6,6 +6,8 @@ import { configuredPin, hashPin, pinAttempt, verifyPin, verifyStoredPin, type Pi
 import { audit, readLocalAuth, writeStoredPin, type Sql } from "@/app/payroll/store";
 import { uiActor } from "@/app/payroll/access";
 
+const noStore = { "Cache-Control": "private, no-store", "CDN-Cache-Control": "no-store" };
+
 async function guardRow(db: Sql): Promise<PinGuard> {
   const row = await db.prepare(`SELECT failures, locked_until FROM payroll_pin_guard WHERE id = 1`).bind().first<{ failures: number; locked_until: string }>();
   return { failures: Number(row?.failures) || 0, lockedUntil: Date.parse(String(row?.locked_until || "")) || 0 };
@@ -21,9 +23,9 @@ async function saveGuard(db: Sql, state: PinGuard) {
 
 export async function GET() {
   const dashboard = await requireApiUser();
-  if (dashboard instanceof Response) return dashboard;
+  if (dashboard instanceof Response) return withNoStore(dashboard);
   const signing = await payrollSigningKey();
-  if (signing.source === "none") return Response.json({ configured: false, source: "create", authenticated: false });
+  if (signing.source === "none") return Response.json({ configured: false, source: "create", authenticated: false }, { headers: noStore });
   const { env } = await runtimeEnv();
   await ensureSchema(env.DB);
   const state = await guardRow(env.DB as Sql);
@@ -33,7 +35,14 @@ export async function GET() {
     source: signing.source,
     authenticated: await payrollAuthorized(),
     lockedUntil: locked ? new Date(state.lockedUntil).toISOString() : null,
-  });
+  }, { headers: noStore });
+}
+
+function withNoStore(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set("Cache-Control", "private, no-store");
+  headers.set("CDN-Cache-Control", "no-store");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
 async function acceptPin(db: Sql, supplied: string, signing: { key: string; source: "secret" | "stored" | "none" }): Promise<boolean> {
@@ -86,7 +95,7 @@ export async function POST(request: Request) {
     return Response.json({ ok: true }, { headers: { "Set-Cookie": await payrollSessionCookieFor(hashed.hash) } });
   }
 
-  if (signing.source === "none") return Response.json({ error: "Payroll PIN not set up" }, { status: 503 });
+  if (signing.source === "none") return Response.json({ error: "Create your payroll PIN", source: "create" }, { status: 409, headers: noStore });
   const now = Date.now();
   const current = await guardRow(db);
   if (current.lockedUntil > now) {
