@@ -329,8 +329,50 @@ test("QuickBooks billed-hours line is tier total minus the base hourly rate", ()
   assert.equal(andrewLine.qbBasePay, 1100);
   assert.equal(andrewLine.qbBilledHoursLine, money(andrewLine.production - 1100));
   assert.ok(andrewLine.qbBilledHoursLine > 0);
-  assert.equal(cookLine.qbBilledHoursLine, null);
-  assert.ok(cookLine.checks.some((check) => check.message.includes("QB base rate not set")));
+  assert.equal(cookLine.qbBasePay, 806);
+  assert.equal(cookLine.qbBilledHoursLine, money(cookLine.production - 806));
+  assert.equal(cookLine.checks.some((check) => check.message.includes("QB base rate not set")), false);
+  const short = calculateWeek({
+    ...techInput({ stacy: 40, andrew: 40, cook: 20 }),
+    hours: {
+      stacy: { hours: 40, source: "manual" },
+      andrew: { hours: 40, source: "manual" },
+      cook: { hours: 20, source: "manual" },
+      beau: { hours: 20, source: "manual" },
+      mario: { hours: 10, source: "manual" },
+      corley: { hours: 0, source: "manual" },
+    },
+  }).techs;
+  const cookShort = short.find((person) => person.id === "cook");
+  const beauShort = short.find((person) => person.id === "beau");
+  const mario = short.find((person) => person.id === "mario");
+  const corley = short.find((person) => person.id === "corley");
+  assert.equal(cookShort.production, 620);
+  assert.equal(cookShort.totalPay, 620);
+  assert.equal(cookShort.qbBilledHoursLine, -186);
+  assert.ok(cookShort.checks.some((check) => check.code === "qb_line"));
+  assert.equal(beauShort.production, 560);
+  assert.equal(beauShort.totalPay, 560);
+  assert.equal(beauShort.qbBasePay, 728);
+  assert.equal(beauShort.qbBilledHoursLine, -168);
+  assert.ok(beauShort.checks.some((check) => check.code === "qb_line"));
+  assert.equal(mario.salaryPay, 650);
+  assert.equal(mario.production, 200);
+  assert.equal(mario.qbBilledHoursLine, 200);
+  assert.equal(mario.totalPay, 850);
+  assert.equal(corley.name, "Devin Corley");
+  assert.equal(settings.technicians.find((person) => person.id === "corley").qbName, "Christopher Corley #2");
+  assert.equal(settings.technicians.find((person) => person.id === "corley").active, true);
+  assert.equal(corley.salaryPay, 1600);
+  assert.equal(corley.qbBilledHoursLine, 300);
+  assert.equal(corley.nonWage, 505);
+  assert.equal(corley.totalPay, 2405);
+  const busyCorley = calculateWeek({
+    ...techInput({ stacy: 40, andrew: 40, cook: 40 }),
+    hours: { corley: { hours: 40, source: "manual" } },
+  }).techs.find((person) => person.id === "corley");
+  assert.equal(busyCorley.totalPay, 2405);
+  assert.equal(short.some((person) => person.checks.some((check) => check.message.includes("QB base rate not set"))), false);
 });
 
 test("writer leftover is split by tenure and a negative leftover pays zero", () => {

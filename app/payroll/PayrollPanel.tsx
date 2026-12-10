@@ -197,9 +197,11 @@ function WeekView(props: {
         <span><small>Earned tier</small><strong>{tech.earnedTierHours} @ {money.format(tech.earnedRate)}</strong></span>
         <span><small>Rate used</small><strong>{money.format(tech.rate)}</strong></span>
         <span><small>Production</small><strong>{money.format(tech.production)}</strong></span>
+        {tech.salaryPay > 0 && <span><small>Salary</small><strong>{money.format(tech.salaryPay)}</strong></span>}
         <span><small>{tech.guaranteedBase ? "Guaranteed base" : "Base"}</small><strong>{money.format(tech.base)}</strong></span>
         <span><small>Bonus</small><strong>{money.format(tech.bonus)}</strong></span>
         <span><small>QB billed hours</small><strong>{tech.qbBilledHoursLine == null ? "QB base rate not set" : money.format(tech.qbBilledHoursLine)}</strong></span>
+        {tech.nonWage > 0 && <span><small>Reimbursement, not wages</small><strong>{money.format(tech.nonWage)}</strong></span>}
         <span><small>PTO</small><strong>{tech.ptoHours}h × {money.format(tech.ptoRate)}</strong></span>
       </div>
       <div className="payroll-input-grid">
@@ -462,6 +464,7 @@ function SettingsForm({ settings, onChange, onSave }: { settings: PayrollSetting
       {settings.technicians.filter((tech) => tech.active).map((tech) => <div key={tech.id}>
         <div className="payroll-result-row">
           <span>{tech.name}</span>
+          <label>Pay<select value={tech.payStyle} onChange={(event) => { const payStyle = event.target.value === "salary_hourly" || event.target.value === "fixed_weekly" || event.target.value === "straight" ? event.target.value : "ladder"; patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, payStyle } : item) }); }}><option value="ladder">Tier</option><option value="salary_hourly">Salary plus hourly</option><option value="fixed_weekly">Fixed weekly</option></select></label>
           <label>Guaranteed base<input type="checkbox" checked={tech.guaranteedBase} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, guaranteedBase: event.target.checked } : item) })} /></label>
           <label>Base kind<select value={tech.baseKind} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, baseKind: event.target.value as typeof tech.baseKind } : item) })}><option value="none">None</option><option value="fixed">Fixed</option><option value="hourly">Hourly</option></select></label>
           <label>Base $<input type="number" value={tech.baseAmount} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, baseAmount: Number(event.target.value) } : item) })} /></label>
@@ -470,7 +473,12 @@ function SettingsForm({ settings, onChange, onSave }: { settings: PayrollSetting
           {tech.qbBaseStyle === "weekly"
             ? <label>QB weekly base<input type="number" step="0.01" value={tech.qbWeeklyBase} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, qbWeeklyBase: Number(event.target.value) } : item) })} /></label>
             : <label>QB base hourly<input type="number" step="0.01" value={tech.baseHourlyRate} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, baseHourlyRate: Number(event.target.value) } : item) })} /></label>}
-          {tech.payStyle === "straight" && <label>Straight rate<input type="number" step="0.01" value={tech.straightRate} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, straightRate: Number(event.target.value) } : item) })} /></label>}
+          {tech.payStyle === "salary_hourly" && <label>Salary<input type="number" step="0.01" value={tech.salaryAmount} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, salaryAmount: Number(event.target.value) } : item) })} /></label>}
+          {tech.payStyle === "salary_hourly" && <label>Hourly rate<input type="number" step="0.01" value={tech.straightRate} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, straightRate: Number(event.target.value) } : item) })} /></label>}
+          {tech.payStyle === "fixed_weekly" && <label>Salary<input type="number" step="0.01" value={tech.salaryAmount} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, salaryAmount: Number(event.target.value) } : item) })} /></label>}
+          {tech.payStyle === "fixed_weekly" && <label>Billed-hours line<input type="number" step="0.01" value={tech.fixedBilledLine} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, fixedBilledLine: Number(event.target.value) } : item) })} /></label>}
+          {tech.payStyle === "fixed_weekly" && <label>Reimbursement<input type="number" step="0.01" value={tech.fixedReimbursement} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, fixedReimbursement: Number(event.target.value) } : item) })} /></label>}
+          <label>QuickBooks name<input value={tech.qbName} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, qbName: event.target.value } : item) })} /></label>
         </div>
         <label>Ladder, one rung per line as hours=rate<textarea key={tech.tiers.map((tier) => `${tier.hours}:${tier.rate}`).join("|")} rows={4} defaultValue={tech.tiers.map((tier) => `${tier.hours}=${tier.rate}`).join("\n")} onBlur={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, tiers: event.target.value.split("\n").map((line) => { const [hours, rate] = line.split("="); return { hours: Number(hours), rate: Number(rate) }; }).filter((tier) => Number.isFinite(tier.hours) && Number.isFinite(tier.rate)) } : item) })} /></label>
       </div>)}

@@ -9,8 +9,8 @@ export type TechPlan = {
   sheetName: string;
   aliases: string[];
   active: boolean;
-  /** ladder: billed hours pick a tier. straight: one rate, no ladder (Mario Butler). */
-  payStyle: "ladder" | "straight";
+  /** ladder: billed hours pick a tier. salary_hourly: weekly salary plus an hourly rate. fixed_weekly: the same salary, billed-hours line, and reimbursement every week. */
+  payStyle: "ladder" | "straight" | "salary_hourly" | "fixed_weekly";
   straightRate: number;
   tiers: Tier[];
   /** none: no base subtracted. fixed: a dollar base. hourly: billed hours × baseRate. */
@@ -25,6 +25,14 @@ export type TechPlan = {
   qbBaseStyle: "hourly" | "weekly";
   baseHourlyRate: number;
   qbWeeklyBase: number;
+  /** Weekly salary added before the hourly or fixed billed-hours line. */
+  salaryAmount: number;
+  /** Fixed QuickBooks billed-hours line, used by a fixed weekly package. */
+  fixedBilledLine: number;
+  /** Paid every week and kept off the wage lines. */
+  fixedReimbursement: number;
+  /** Name on the QuickBooks employee, when it differs from the sheet. */
+  qbName: string;
   /**
    * When true, the tech is paid at least the base. The bonus is only production above the base
    * and is never negative. Stacy and Andrew use this. Everyone else follows the sheet:
@@ -198,7 +206,8 @@ export type PayrollCheck = {
     | "unknown_category"
     | "invoice_detail"
     | "profit_fallback"
-    | "qb_base";
+    | "qb_base"
+    | "qb_line";
   severity: "warning" | "error";
   message: string;
   employee?: string;

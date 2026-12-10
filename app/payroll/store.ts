@@ -51,15 +51,37 @@ export function mergeSettings(stored: Partial<PayrollSettings> | null | undefine
     manager: { ...base.manager, ...(stored.manager ?? {}), brackets: bracketsFrom(stored.manager?.brackets) },
     technicians: stored.technicians?.length ? stored.technicians.map((tech) => {
       const fallback = base.technicians.find((item) => item.id === tech.id);
+      const unsetHourly = tech.qbBaseStyle !== "weekly" && !(Number(tech.baseHourlyRate) > 0);
+      const adoptWeekly = unsetHourly && fallback?.qbBaseStyle === "weekly" && (fallback.qbWeeklyBase || 0) > 0;
+      const adoptPackage = fallback != null && tech.salaryAmount == null && (fallback.payStyle === "salary_hourly" || fallback.payStyle === "fixed_weekly");
       return {
+        salaryAmount: 0,
+        fixedBilledLine: 0,
+        fixedReimbursement: 0,
+        qbName: "",
         qbBaseStyle: "hourly" as const,
         baseHourlyRate: 0,
         qbWeeklyBase: 0,
         ...(fallback ?? {}),
         ...tech,
-        qbBaseStyle: tech.qbBaseStyle || fallback?.qbBaseStyle || "hourly",
+        ...(adoptPackage ? {
+          payStyle: fallback.payStyle,
+          salaryAmount: fallback.salaryAmount,
+          straightRate: fallback.straightRate,
+          fixedBilledLine: fallback.fixedBilledLine,
+          fixedReimbursement: fallback.fixedReimbursement,
+          active: fallback.active,
+          name: fallback.name,
+          qbName: fallback.qbName,
+          aliases: fallback.aliases,
+        } : {}),
+        qbBaseStyle: adoptWeekly ? "weekly" : (tech.qbBaseStyle || fallback?.qbBaseStyle || "hourly"),
         baseHourlyRate: tech.baseHourlyRate ?? fallback?.baseHourlyRate ?? 0,
-        qbWeeklyBase: tech.qbWeeklyBase ?? fallback?.qbWeeklyBase ?? 0,
+        qbWeeklyBase: adoptWeekly ? (fallback?.qbWeeklyBase ?? 0) : (tech.qbWeeklyBase ?? fallback?.qbWeeklyBase ?? 0),
+        salaryAmount: tech.salaryAmount ?? fallback?.salaryAmount ?? 0,
+        fixedBilledLine: tech.fixedBilledLine ?? fallback?.fixedBilledLine ?? 0,
+        fixedReimbursement: tech.fixedReimbursement ?? fallback?.fixedReimbursement ?? 0,
+        qbName: tech.qbName || (adoptPackage ? fallback.qbName : "") || fallback?.qbName || "",
       };
     }) : base.technicians,
     drivers: stored.drivers?.length ? stored.drivers : base.drivers,

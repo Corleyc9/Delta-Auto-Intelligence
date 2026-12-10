@@ -388,6 +388,9 @@ export type TechPayLine = {
   /** Tier total minus the QuickBooks base. Null when the hourly rate has not been set. */
   qbBaseStyle: "hourly" | "weekly";
   baseHourlyRate: number;
+  salaryPay: number;
+  /** Reimbursement paid with the week and kept out of wages. */
+  nonWage: number;
   qbBasePay: number;
   qbBilledHoursLine: number | null;
   checks: PayrollCheck[];
@@ -439,7 +442,7 @@ export function calculateWeek(input: {
     const billedHours = known?.hours ?? 0;
     const hoursSource = known?.source ?? "missing";
     const lineChecks: PayrollCheck[] = [];
-    if (hoursSource === "missing") {
+    if (hoursSource === "missing" && plan.payStyle !== "fixed_weekly") {
       lineChecks.push({ code: "manual_entry", severity: "warning", employee: plan.name, message: `${plan.name} has no Tekmetric billed hours for this week. Enter them.` });
     }
     const baseHours = week.baseHourOverrides[plan.id] ?? billedHours;
@@ -456,19 +459,39 @@ export function calculateWeek(input: {
     if (paidAboveEarned) {
       lineChecks.push({ code: "above_earned", severity: "warning", employee: plan.name, message: `${plan.name} is paid above the earned tier (${selected.rate} vs ${earned.rate}): ${above} more.` });
     }
-    const production = money(billedHours * selected.rate);
+    const packaged = plan.payStyle === "salary_hourly" || plan.payStyle === "fixed_weekly";
+    const production = packaged
+      ? plan.payStyle === "fixed_weekly" ? money(plan.fixedBilledLine || 0) : money(billedHours * (plan.straightRate || 0))
+      : money(billedHours * selected.rate);
+    const salaryPay = packaged ? money(plan.salaryAmount || 0) : 0;
+    const nonWage = plan.payStyle === "fixed_weekly" ? money(plan.fixedReimbursement || 0) : 0;
     const qbBaseStyle = plan.qbBaseStyle === "weekly" ? "weekly" : "hourly";
     const hourlyRate = plan.baseHourlyRate || 0;
     const weeklyBase = plan.qbWeeklyBase || 0;
-    const qbBaseMissing = qbBaseStyle === "hourly" && hourlyRate <= 0;
-    const qbBasePay = qbBaseMissing ? 0 : qbBaseStyle === "weekly" ? money(weeklyBase) : money(billedHours * hourlyRate);
-    const qbBilledHoursLine = qbBaseMissing ? null : money(Math.max(0, production - qbBasePay));
-    if (qbBaseMissing) {
+    let qbBasePay = 0;
+    let qbBilledHoursLine: number | null = null;
+    if (plan.payStyle === "salary_hourly") {
+      qbBasePay = salaryPay;
+      qbBilledHoursLine = production;
+    } else if (plan.payStyle === "fixed_weekly") {
+      qbBasePay = salaryPay;
+      qbBilledHoursLine = production;
+    } else if (qbBaseStyle === "hourly" && hourlyRate <= 0) {
       lineChecks.push({ code: "qb_base", severity: "warning", employee: plan.name, message: `${plan.name}: QB base rate not set.` });
+    } else if (qbBaseStyle === "weekly") {
+      qbBasePay = money(weeklyBase);
+      const rawLine = money(production - qbBasePay);
+      qbBilledHoursLine = plan.guaranteedBase ? money(Math.max(0, rawLine)) : rawLine;
+      if (rawLine < 0 && !plan.guaranteedBase) {
+        lineChecks.push({ code: "qb_line", severity: "warning", employee: plan.name, message: `${plan.name} QuickBooks billed-hours line is ${rawLine}. Tier total ${production} is under the weekly base ${qbBasePay}. Pay stays on the tier total.` });
+      }
+    } else {
+      qbBasePay = money(billedHours * hourlyRate);
+      qbBilledHoursLine = money(production - qbBasePay);
     }
-    const base = plan.baseKind === "fixed" ? money(plan.baseAmount) : plan.baseKind === "hourly" ? money(baseHours * plan.baseRate) : 0;
-    const rawBonus = money(production - base);
-    const bonus = plan.guaranteedBase ? money(Math.max(0, rawBonus)) : rawBonus;
+    const base = packaged ? 0 : plan.baseKind === "fixed" ? money(plan.baseAmount) : plan.baseKind === "hourly" ? money(baseHours * plan.baseRate) : 0;
+    const rawBonus = packaged ? 0 : money(production - base);
+    const bonus = packaged ? 0 : plan.guaranteedBase ? money(Math.max(0, rawBonus)) : rawBonus;
     const pto = ptoRateFrom(input.priorRates[plan.id] ?? [], settings.ptoAverageWeeks);
     if (pieces.ptoHours > 0 && !pto.complete) {
       lineChecks.push({
@@ -483,8 +506,8 @@ export function calculateWeek(input: {
     const rateForPto = pto.used ? pto.rate : earned.rate;
     const ptoPay = money(pieces.ptoHours * rateForPto);
     const net = money(bonus + ptoPay + pieces.extraPay - pieces.cashAdvance - pieces.reimbursement);
-    const wages = plan.guaranteedBase ? money(base + Math.max(0, rawBonus)) : production;
-    const totalPay = money(wages + ptoPay + pieces.extraPay - pieces.cashAdvance - pieces.reimbursement);
+    const wages = packaged ? money(salaryPay + production) : plan.guaranteedBase ? money(base + Math.max(0, rawBonus)) : production;
+    const totalPay = money(wages + nonWage + ptoPay + pieces.extraPay - pieces.cashAdvance - pieces.reimbursement);
     if (bonus < 0 || net < 0 || totalPay < 0) {
       lineChecks.push({ code: "negative_pay", severity: "error", employee: plan.name, message: `${plan.name} pay is negative (${totalPay}).` });
     }
@@ -492,12 +515,12 @@ export function calculateWeek(input: {
     return {
       id: plan.id, name: plan.name, billedHours, hoursSource, baseHours,
       earnedTierHours: earned.hours, earnedRate: earned.rate,
-      tierHours: selected.hours, rate: selected.rate, tierSource, tierNote: pieces.tierNote,
+      tierHours: selected.hours, rate: plan.payStyle === "salary_hourly" ? plan.straightRate : selected.rate, tierSource, tierNote: pieces.tierNote,
       paidAboveEarned, aboveEarnedDollars: above, production, base, baseKind: plan.baseKind,
       guaranteedBase: plan.guaranteedBase, bonus, ptoHours: pieces.ptoHours,
       ptoRate: rateForPto, ptoWeeks: pto.used, ptoComplete: pto.complete, ptoPay,
       cashAdvance: pieces.cashAdvance, reimbursement: pieces.reimbursement, extraPay: pieces.extraPay,
-      net, totalPay, qbBaseStyle, baseHourlyRate: hourlyRate, qbBasePay, qbBilledHoursLine, checks: lineChecks,
+      net, totalPay, qbBaseStyle, baseHourlyRate: hourlyRate, salaryPay, nonWage, qbBasePay, qbBilledHoursLine, checks: lineChecks,
     };
   });
 
