@@ -176,7 +176,8 @@ export type PayrollCheck = {
     | "business_hours"
     | "sheet_missing"
     | "direct_commission"
-    | "unknown_category";
+    | "unknown_category"
+    | "invoice_detail";
   severity: "warning" | "error";
   message: string;
   employee?: string;

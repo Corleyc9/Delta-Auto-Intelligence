@@ -381,7 +381,23 @@ A typed manager amount replaces the Tekmetric figure for that week. Clearing the
 
 Towbook does not let a shop create its own API key. API access is turned on by Towbook support (`support@towbook.com`). This repo does not call that private API. Two paths are wired, and both use the same column mapper:
 
-1. **Call Analysis export (the one the shop uses).** In Towbook open **Reports → Dispatching Reports → Call Analysis → Export to Excel**. The file is `CallAnalysis.xlsx`. Payroll also accepts that sheet saved as CSV. Sheet `Export`: row 1 is the company, row 2 is the export time, row 3 is the headers, and calls start on row 4. The importer keys on **Call Number** (Invoice Number if the call number is blank), uses **Dispatched** for on-call classification (**Received** if Dispatched is blank), and sets the commission base to **Towing Services Sub Total + Recovery Sub Total**. Every Storage* column, **Parts Sub Total**, and **Tax** stay out of the base. Rows whose **Status** is not Completed are listed as “not completed” and are not paid. Notes, VIN, and address columns are not stored. Fuel surcharge and admin fee are not separate columns on this export. If either is buried inside Towing Services Sub Total, the commission base is high until someone enters that call from the invoice detail or types a direct commission. Drivers in the file look like `Josh Hardin` and `ZOE WHITE`; matching is the first name or the full name, ignoring case. Re-importing the same call number replaces the row.
+1. **Call Analysis export (the one the shop uses).** In Towbook open **Reports → Dispatching Reports → Call Analysis → Export to Excel**. The file is `CallAnalysis.xlsx`. Payroll also accepts that sheet saved as CSV. Sheet `Export`: row 1 is the company, row 2 is the export time, row 3 is the headers, and calls start on row 4. The importer keys on **Call Number** (Invoice Number if the call number is blank) and uses **Dispatched** for on-call classification (**Received** if Dispatched is blank). It stores **Towing Services Sub Total + Recovery Sub Total** as the gross service amount. That gross already includes the fuel surcharge (18.9% of selected service lines) and, on some calls, a $135 admin fee. No Towbook report lists those per call. Only the invoice in the Dispatch Editor does. Storage columns, **Parts Sub Total**, and **Tax** are separate and stay out of the gross. Rows whose **Status** is not Completed are listed as “not completed” and are not paid. Notes, VIN, and address columns are not stored. Drivers look like `Josh Hardin` and `ZOE WHITE`; matching is the first name or the full name, ignoring case. Re-importing the same call number replaces the row and keeps fuel, admin, and other exclusions already entered.
+
+Commission base = gross − fuel surcharge − admin fee − any other excluded amount. Until fuel surcharge and admin fee are set for a call, including an explicit 0 when there is none, the call is marked **needs invoice detail**, its pay is provisional, and the week cannot be locked. Call 3511’s export gross is 228.35. The invoice is Tow/Hook 150 + Abandonment Paperwork 50 + Fuel Surcharge 28.35, so the base is 200.00 and Zoe at 30% is $60.00. Call 3509’s towing gross 1,071.79 includes fuel 126.34 and admin 135, so the base is 810.45.
+
+Cfo sets those amounts without replacing the imported call. Same call number updates the same row:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $PAYROLL_BOT_KEY" -H "Content-Type: application/json" \
+  https://YOUR_HOST/api/payroll/bot/tows \
+  -d '{"week":"2026-11-30","entries":[
+    {"callNumber":"3511","fuelSurcharge":28.35,"adminFee":0},
+    {"callNumber":"3509","fuelSurcharge":126.34,"adminFee":135},
+    {"callNumber":"3513","fuelSurcharge":114.35,"adminFee":135,"otherExcluded":0,"otherExcludedNote":""}
+  ]}'
+```
+
+`week` can be any day in the pay week. Omit a field to leave it unchanged. Send `null` to mark it unconfirmed again. The same body works from the signed-in payroll page at `POST /api/payroll/tows`.
 2. **Shop PC reader (optional).** Sign into Towbook once in the reader’s Chrome profile. In `reader-config.json` set `towbook_enabled` to `true` and `towbook_report_url` to the report page. On each full sync the reader reads the HTML table and posts it. If Towbook asks for a password, the reader logs that and leaves the last import in place. It does not stop the Tekmetric sync. Reinstall the reader ZIP from the dashboard after this build so the shop PC actually runs it.
 
 Imported calls are classified as on-call or business hours from the dispatch time, then paid at the driver’s percent. The paper sheet (a photo in Requests, or a row typed on the week) is the reconciliation. Payroll flags a call on the sheet with no Towbook match, a Towbook call missing from the sheet, and a no-call night on a date Towbook shows calls.

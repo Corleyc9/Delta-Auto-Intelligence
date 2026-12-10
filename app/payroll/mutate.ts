@@ -1,5 +1,5 @@
 import type { Adjustment, AdjustmentKind } from "./types.ts";
-import type { HoursClass, TowCall, TowLine } from "./engine.ts";
+import type { HoursClass, InvoiceFeePatch, TowCall, TowLine } from "./engine.ts";
 import { parseClock } from "./engine.ts";
 
 const KINDS = new Set<AdjustmentKind>(["bonus", "pto", "cash_advance", "reimbursement", "tier_override", "other"]);
@@ -26,6 +26,36 @@ export function parseAdjustments(raw: unknown, employeeId: string): { items: Adj
     });
   }
   return { items };
+}
+
+export function isInvoiceFeePatch(raw: unknown): boolean {
+  return Array.isArray(raw) && raw.length > 0 && raw.every((entry) => {
+    const row = entry as Record<string, unknown>;
+    return Boolean(row.callNumber || row.externalId) && !row.date && !row.entryDate;
+  });
+}
+
+export function parseInvoiceFees(raw: unknown): { patches: InvoiceFeePatch[] } | { error: string } {
+  if (!Array.isArray(raw)) return { error: "entries must be a list" };
+  const patches: InvoiceFeePatch[] = [];
+  for (const entry of raw) {
+    const row = entry as Record<string, unknown>;
+    const callNumber = String(row.callNumber || row.externalId || "").trim();
+    if (!callNumber) return { error: "each invoice update needs callNumber" };
+    const patch: InvoiceFeePatch = { callNumber };
+    for (const key of ["fuelSurcharge", "adminFee", "otherExcluded"] as const) {
+      if (!(key in row)) continue;
+      if (row[key] === null || row[key] === "") patch[key] = null;
+      else {
+        const amount = Number(String(row[key]).replace(/[$,]/g, ""));
+        if (!Number.isFinite(amount)) return { error: `${callNumber} ${key} must be a number` };
+        patch[key] = amount;
+      }
+    }
+    if ("otherExcludedNote" in row || "note" in row) patch.otherExcludedNote = String(row.otherExcludedNote ?? row.note ?? "");
+    patches.push(patch);
+  }
+  return { patches };
 }
 
 export function parseCalls(raw: unknown, weekStart: string, driverId: string, batchId: string, source: "sheet" | "manual" = "sheet"): { calls: TowCall[] } | { error: string } {

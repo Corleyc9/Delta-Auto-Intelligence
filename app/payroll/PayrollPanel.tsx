@@ -134,7 +134,7 @@ export default function PayrollPanel(_props: { weekly?: unknown; lastWeek?: unkn
       </div>
     </div>
     {error && <div className="login-error">{error}</div>}
-    {tab === "week" && payroll && <WeekView range={range} due={bundle?.due || ""} payroll={payroll} week={week} locked={locked} notes={bundle?.sources.notes || []} gross={bundle?.sources.shop?.grossProfit ?? null} savedAt={savedAt} settings={settings} onWeekDate={setWeekDate} weekDate={weekDate} onWeek={setWeek} onSave={() => saveWeek(week)} onLock={() => saveWeek({ ...week, locked: true, finalized: true, lockedAt: new Date().toISOString() })} onUnlock={() => saveWeek({ ...week, locked: false, finalized: false, lockedAt: null }, true)} onCsv={downloadCsv} onReload={() => fetch(`/api/payroll/week?week=${range.start}`, { cache: "no-store" }).then((response) => response.json()).then(setBundle)} />}
+    {tab === "week" && payroll && <WeekView range={range} due={bundle?.due || ""} payroll={payroll} week={week} locked={locked} notes={bundle?.sources.notes || []} gross={bundle?.sources.shop?.grossProfit ?? null} savedAt={savedAt} settings={settings} onWeekDate={setWeekDate} weekDate={weekDate} onWeek={setWeek} onSave={() => saveWeek(week)} onLock={() => { const pending = payroll.drivers.flatMap((driver) => driver.calls).filter((call) => call.checks.some((check) => check.code === "invoice_detail")); if (pending.length) { setError(`Cannot lock this week. ${pending.length} Towbook calls still need invoice detail.`); return; } saveWeek({ ...week, locked: true, finalized: true, lockedAt: new Date().toISOString() }); }} onUnlock={() => saveWeek({ ...week, locked: false, finalized: false, lockedAt: null }, true)} onCsv={downloadCsv} onReload={() => fetch(`/api/payroll/week?week=${range.start}`, { cache: "no-store" }).then((response) => response.json()).then(setBundle)} />}
     {tab === "inbox" && <Inbox settings={settings} weekStart={range.start} />}
     {tab === "report" && <Report />}
     {tab === "settings" && <SettingsForm settings={settings} onChange={setSettings} onSave={() => saveSettings(settings)} />}
@@ -232,7 +232,8 @@ function WeekView(props: {
     <p className="payroll-warning">Commission uses the driver percent of the call after storage, fuel surcharge, taxes, and admin fee. Business hours are {formatClock(settings.businessHours.startMinute)}–{formatClock(settings.businessHours.endMinute)} Central, Monday–Friday. Calls in those hours are shown and earn nothing. Shop holidays count as on-call{settings.holidayCountsAsOnCall ? "" : " only if you turn that setting on"}.</p>
     {payroll.drivers.map((driver) => <article className="payroll-wide-card" key={driver.id}>
       <div className="payroll-card-title"><div><strong>{driver.name}</strong><span>{(driver.percent * 100).toFixed(0)}% of the commission base. No-call night default {money.format(settings.drivers.find((item) => item.id === driver.id)?.noCallNightAmount || 0)}.</span></div><b>{money.format(driver.pay)}</b></div>
-      <div className="payroll-result-row">{driver.calls.map((call) => <span key={call.id}>{call.entryDate} {call.minute == null ? "" : formatClock(call.minute)} {call.description || call.kind} <b>{money.format(call.pay)}</b> {call.onCall ? call.classReason : "business hours"}</span>)}</div>
+      <div className="payroll-result-row">{driver.calls.map((call) => <span key={call.id}>{call.entryDate} {call.minute == null ? "" : formatClock(call.minute)} {call.externalId ? `#${call.externalId}` : ""} {call.description || call.kind} <b>{money.format(call.pay)}</b> {call.checks.some((check) => check.code === "invoice_detail") ? "provisional, needs invoice detail" : call.onCall ? call.classReason : "business hours"}</span>)}</div>
+      {driver.calls.filter((call) => call.source === "towbook" && call.kind === "call").map((call) => <InvoiceFees key={`${call.id}-fees`} call={call} week={props.range.start} locked={props.locked} onSaved={props.onReload} />)}
       {!props.locked && <TowForm driverId={driver.id} week={props.range.start} onAdded={props.onReload} />}
     </article>)}
     <TowbookBox week={props.range.start} flags={reconcileTows(props.payroll.drivers.flatMap((driver) => driver.calls), settings.drivers)} onImported={props.onReload} locked={props.locked} />
@@ -262,6 +263,33 @@ function sumKind(week: WeekState, id: string, kind: "cash_advance" | "reimbursem
 function setAdjustment(patch: (week: WeekState) => void, week: WeekState, id: string, kind: "pto" | "cash_advance" | "reimbursement" | "bonus", value: { hours?: number; amount?: number }) {
   const rest = week.adjustments.filter((item) => !(item.employeeId === id && item.kind === kind));
   patch({ ...week, adjustments: [...rest, { id: `${kind}-${id}`, employeeId: id, kind, amount: value.amount ?? 0, hours: value.hours ?? 0, tierHours: null, reason: "" }] });
+}
+
+function InvoiceFees({ call, week, locked, onSaved }: { call: { id: string; externalId?: string | null; grossServices?: number | null; fuelSurcharge?: number | null; adminFee?: number | null; otherExcluded?: number | null; otherExcludedNote?: string }; week: string; locked: boolean; onSaved: () => void }) {
+  const [fuel, setFuel] = useState(call.fuelSurcharge ?? "");
+  const [admin, setAdmin] = useState(call.adminFee ?? "");
+  const [other, setOther] = useState(call.otherExcluded ?? "");
+  const [note, setNote] = useState(call.otherExcludedNote || "");
+  const [message, setMessage] = useState("");
+  async function save() {
+    const response = await fetch("/api/payroll/tows", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ week, entries: [{ callNumber: call.externalId, fuelSurcharge: fuel === "" ? null : Number(fuel), adminFee: admin === "" ? null : Number(admin), otherExcluded: other === "" ? null : Number(other), otherExcludedNote: note }] }),
+    });
+    const data = await response.json();
+    if (!response.ok) { setMessage(data.error || "Could not save invoice fees"); return; }
+    setMessage("Saved");
+    onSaved();
+  }
+  return <div className="payroll-input-grid no-print">
+    <span>Call {call.externalId} gross towing {call.grossServices ?? ""}</span>
+    <label>Fuel surcharge<input disabled={locked} type="number" step="0.01" value={fuel} placeholder="0 if none" onChange={(event) => setFuel(event.target.value)} /></label>
+    <label>Admin fee<input disabled={locked} type="number" step="0.01" value={admin} placeholder="0 if none" onChange={(event) => setAdmin(event.target.value)} /></label>
+    <label>Other excluded<input disabled={locked} type="number" step="0.01" value={other} onChange={(event) => setOther(event.target.value)} /></label>
+    <label>Note<input disabled={locked} value={note} onChange={(event) => setNote(event.target.value)} /></label>
+    <button type="button" disabled={locked} onClick={() => void save()}>Save invoice fees</button>
+    {message && <span>{message}</span>}
+  </div>;
 }
 
 function TowbookBox({ week, flags, onImported, locked }: { week: string; flags: ReturnType<typeof reconcileTows>; onImported: () => void; locked: boolean }) {

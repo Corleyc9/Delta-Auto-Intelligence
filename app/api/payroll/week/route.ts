@@ -1,8 +1,8 @@
 import { centralCalendarDay } from "@/app/lib/calendar";
-import { payWeekContaining, writeAllowed } from "@/app/payroll/engine";
+import { needsInvoiceDetail, payWeekContaining, writeAllowed } from "@/app/payroll/engine";
 import { guardUi, weekParam } from "@/app/payroll/guard";
 import { payrollFor } from "@/app/payroll/service";
-import { normalizeWeek, readSettings, readWeek, writeWeek } from "@/app/payroll/store";
+import { normalizeWeek, readSettings, readTows, readWeek, writeWeek } from "@/app/payroll/store";
 
 export async function GET(request: Request) {
   const guard = await guardUi();
@@ -24,6 +24,15 @@ export async function PUT(request: Request) {
   const blocked = writeAllowed(current, Boolean(body.unlock) || !current.locked);
   if (current.locked && blocked) return Response.json({ error: blocked }, { status: 409 });
   const week = normalizeWeek(body.week);
+  if (week.locked && !current.locked) {
+    const pending = (await readTows(guard.db, weekStart)).filter(needsInvoiceDetail);
+    if (pending.length) {
+      return Response.json({
+        error: `Cannot lock this week. ${pending.length} Towbook call${pending.length === 1 ? "" : "s"} still need invoice detail.`,
+        calls: pending.map((call) => call.externalId),
+      }, { status: 409 });
+    }
+  }
   if (current.locked && !body.unlock) week.locked = true;
   const updatedAt = await writeWeek(guard.db, weekStart, week, guard.actor, week.locked ? "lock_week" : "save_week");
   return Response.json({ ok: true, updatedAt, ...(await payrollFor(guard.db, weekStart, settings)) });

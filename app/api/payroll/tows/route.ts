@@ -1,8 +1,8 @@
 import { centralCalendarDay } from "@/app/lib/calendar";
 import { findPerson, payWeekContaining, writeAllowed } from "@/app/payroll/engine";
 import { guardUi, weekParam } from "@/app/payroll/guard";
-import { parseCalls } from "@/app/payroll/mutate";
-import { readSettings, readTows, readWeek, replaceBatch, deleteTow } from "@/app/payroll/store";
+import { isInvoiceFeePatch, parseCalls, parseInvoiceFees } from "@/app/payroll/mutate";
+import { readSettings, readTows, readWeek, replaceBatch, deleteTow, saveInvoiceFees } from "@/app/payroll/store";
 
 export async function GET(request: Request) {
   const guard = await guardUi();
@@ -19,10 +19,19 @@ export async function POST(request: Request) {
   const settings = await readSettings(guard.db);
   const date = String(body.week || "");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return Response.json({ error: "week must be YYYY-MM-DD" }, { status: 400 });
+  const weekStart = payWeekContaining(date, settings.weekStartDay).start;
+  if (isInvoiceFeePatch(body.entries)) {
+    const week = await readWeek(guard.db, weekStart);
+    const blocked = writeAllowed(week, Boolean(body.unlock));
+    if (blocked) return Response.json({ error: blocked }, { status: 409 });
+    const parsed = parseInvoiceFees(body.entries);
+    if ("error" in parsed) return Response.json({ error: parsed.error }, { status: 400 });
+    const saved = await saveInvoiceFees(guard.db, weekStart, parsed.patches, guard.actor);
+    return Response.json({ ok: true, weekStart, missing: saved.missing, entries: await readTows(guard.db, weekStart) });
+  }
   const driver = findPerson(settings.drivers, String(body.driver || ""));
   if (!driver) return Response.json({ error: "Unknown driver" }, { status: 400 });
   const batchId = String(body.batchId || `ui-${crypto.randomUUID()}`);
-  const weekStart = payWeekContaining(date, settings.weekStartDay).start;
   const week = await readWeek(guard.db, weekStart);
   const blocked = writeAllowed(week, Boolean(body.unlock));
   if (blocked) return Response.json({ error: blocked }, { status: 409 });

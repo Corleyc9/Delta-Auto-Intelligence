@@ -6,7 +6,9 @@ import {
   calculateWeek,
   classifyCall,
   earnedTier,
+  mergeInvoiceFees,
   money,
+  needsInvoiceDetail,
   parseClock,
   payTowCall,
   ptoRateFrom,
@@ -246,7 +248,17 @@ test("Call Analysis xlsx pays Zoe on the towing subtotal only", async () => {
   const paid = payTowCall(zoe, settings.drivers.find((driver) => driver.id === "zoe"), settings);
   assert.equal(paid.onCall, true);
   assert.equal(paid.base, 228.35);
-  assert.equal(paid.commission, 68.51);
+  assert.equal(needsInvoiceDetail(zoe), true);
+  assert.ok(paid.checks.some((check) => check.code === "invoice_detail"));
+  const confirmed = mergeInvoiceFees([zoe], [{ callNumber: "3511", fuelSurcharge: 28.35, adminFee: 0 }]).calls[0];
+  const corrected = payTowCall(confirmed, settings.drivers.find((driver) => driver.id === "zoe"), settings);
+  assert.equal(corrected.base, 200);
+  assert.equal(corrected.commission, 60);
+  assert.equal(needsInvoiceDetail(confirmed), false);
+  const call3509 = payTowCall({ ...zoe, externalId: "3509", grossServices: 1071.79, fuelSurcharge: 126.34, adminFee: 135 }, settings.drivers.find((driver) => driver.id === "zoe"), settings);
+  assert.equal(call3509.base, 810.45);
+  const call3513 = payTowCall({ ...zoe, externalId: "3513", grossServices: 500, fuelSurcharge: 114.35, adminFee: 135 }, settings.drivers.find((driver) => driver.id === "zoe"), settings);
+  assert.equal(call3513.base, money(500 - 114.35 - 135));
   const dumped = JSON.stringify(imported.calls);
   assert.equal(dumped.includes("1SYNTHETICVIN0001"), false);
   assert.equal(dumped.includes("secret customer note"), false);

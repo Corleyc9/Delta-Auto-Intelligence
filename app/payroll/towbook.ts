@@ -1,4 +1,4 @@
-import { findPerson, type TowCall, type TowLine } from "./engine.ts";
+import { findPerson, money, type TowCall, type TowLine } from "./engine.ts";
 import type { PayrollSettings } from "./types.ts";
 
 export type TowbookRow = Record<string, string>;
@@ -226,6 +226,11 @@ export function callAnalysisCalls(rows: TowbookRow[], settings: PayrollSettings,
       note: "",
       externalId: callNumber,
       source: "towbook",
+      grossServices: money(towing + recovery),
+      fuelSurcharge: null,
+      adminFee: null,
+      otherExcluded: null,
+      otherExcludedNote: "",
     });
   }
   return { calls, skipped };

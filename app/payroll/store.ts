@@ -1,6 +1,6 @@
 import { defaultSettings } from "./defaults.ts";
 import type { PayrollActor } from "./access.ts";
-import { payWeekContaining, type TowCall } from "./engine.ts";
+import { mergeInvoiceFees, payWeekContaining, type InvoiceFeePatch, type TowCall } from "./engine.ts";
 import { emptyWeekState, type PayrollSettings, type RequestStatus, type WeekState } from "./types.ts";
 
 export type Sql = {
@@ -178,8 +178,33 @@ export async function mergeTowbookCalls(db: Sql, calls: TowCall[], actor: Payrol
     const existing = await readTows(db, weekStart, driverId);
     const incomingIds = new Set(incoming.map((call) => call.externalId).filter(Boolean));
     const kept = existing.filter((call) => call.source === "towbook" && call.externalId && !incomingIds.has(call.externalId));
-    await replaceBatch(db, weekStart, driverId, "towbook", [...kept, ...incoming], actor);
+    const merged = incoming.map((call) => {
+      const previous = existing.find((item) => item.source === "towbook" && item.externalId && item.externalId === call.externalId);
+      if (!previous) return call;
+      return {
+        ...call,
+        id: previous.id,
+        fuelSurcharge: previous.fuelSurcharge ?? null,
+        adminFee: previous.adminFee ?? null,
+        otherExcluded: previous.otherExcluded ?? null,
+        otherExcludedNote: previous.otherExcludedNote || "",
+      };
+    });
+    await replaceBatch(db, weekStart, driverId, "towbook", [...kept, ...merged], actor);
   }
+}
+
+export async function saveInvoiceFees(db: Sql, weekStart: string, patches: InvoiceFeePatch[], actor: PayrollActor) {
+  const existing = await readTows(db, weekStart);
+  const merged = mergeInvoiceFees(existing, patches);
+  const touched = new Set(patches.map((patch) => String(patch.callNumber)));
+  const updatedAt = new Date().toISOString();
+  for (const call of merged.calls) {
+    if (!call.externalId || !touched.has(call.externalId)) continue;
+    await db.prepare(`UPDATE payroll_tow_entries SET entry_json = ?, updated_at = ? WHERE id = ?`).bind(JSON.stringify(call), updatedAt, call.id).run();
+  }
+  await audit(db, actor, "invoice_fees", weekStart, "", { calls: patches.map((patch) => patch.callNumber) });
+  return merged;
 }
 
 export function normalizeWeekStart(date: string, weekStartDay: number): string {

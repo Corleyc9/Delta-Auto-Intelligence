@@ -99,6 +99,13 @@ export type TowCall = {
   externalId?: string | null;
   /** towbook imports, sheet entries from Cfo, or a manual UI row. */
   source?: "towbook" | "sheet" | "manual";
+  /** Towing Services Sub Total + Recovery. This gross already includes fuel surcharge and any admin fee. */
+  grossServices?: number | null;
+  /** Null until someone reads the invoice. 0 means confirmed there is none. */
+  fuelSurcharge?: number | null;
+  adminFee?: number | null;
+  otherExcluded?: number | null;
+  otherExcludedNote?: string;
 };
 
 export type TowCallPay = TowCall & {
@@ -117,7 +124,20 @@ export type TowCallPay = TowCall & {
 
 const excludedIds = (settings: PayrollSettings) => new Set(settings.excludedCategories.map((category) => category.id));
 
+/** A Towbook import still needs the Dispatch Editor invoice until fuel and admin are set. 0 is a real answer. */
+export function needsInvoiceDetail(call: TowCall): boolean {
+  if (call.kind !== "call" || call.source !== "towbook" || call.commissionOverride != null) return false;
+  return call.fuelSurcharge == null || call.adminFee == null;
+}
+
 export function callBase(call: TowCall, settings: PayrollSettings): { ticket: number; excludedTotal: number; base: number } {
+  if (call.grossServices != null) {
+    const fuel = call.fuelSurcharge ?? 0;
+    const admin = call.adminFee ?? 0;
+    const other = call.otherExcluded ?? 0;
+    const excludedTotal = money(fuel + admin + other);
+    return { ticket: money(call.grossServices), excludedTotal, base: money(call.grossServices - excludedTotal) };
+  }
   const excluded = excludedIds(settings);
   if (call.lines.length) {
     let ticket = 0;
@@ -139,6 +159,14 @@ export function callBase(call: TowCall, settings: PayrollSettings): { ticket: nu
 export function payTowCall(call: TowCall, driver: DriverPlan, settings: PayrollSettings): TowCallPay {
   const checks: PayrollCheck[] = [];
   const parts = call.kind === "call" ? callBase(call, settings) : { ticket: 0, excludedTotal: 0, base: 0 };
+  if (needsInvoiceDetail(call)) {
+    checks.push({
+      code: "invoice_detail",
+      severity: "warning",
+      employee: driver.name,
+      message: `Call ${call.externalId || call.description || ""} needs invoice detail. Fuel surcharge and admin fee are inside Towing Services. Provisional base is ${parts.base}.`,
+    });
+  }
   const classified = classifyCall({
     date: call.entryDate,
     minute: call.minute,
@@ -245,6 +273,30 @@ export function findPerson<T extends { id: string; name: string; aliases: string
     person.name.toLowerCase().split(/\s+/)[0] === first
     || person.aliases.some((alias) => alias.toLowerCase().split(/\s+/)[0] === first));
   return byFirst.length === 1 ? byFirst[0] : undefined;
+}
+
+export type InvoiceFeePatch = {
+  callNumber: string;
+  fuelSurcharge?: number | null;
+  adminFee?: number | null;
+  otherExcluded?: number | null;
+  otherExcludedNote?: string;
+};
+
+/** Copy invoice fees onto an imported call. Omitted fields stay as they are. 0 confirms none. */
+export function mergeInvoiceFees(existing: TowCall[], patches: InvoiceFeePatch[]): { calls: TowCall[]; missing: string[] } {
+  const calls = existing.map((call) => ({ ...call }));
+  const missing: string[] = [];
+  for (const patch of patches) {
+    const callNumber = String(patch.callNumber || "");
+    const call = calls.find((item) => item.externalId === callNumber);
+    if (!call) { missing.push(callNumber); continue; }
+    if (patch.fuelSurcharge !== undefined) call.fuelSurcharge = patch.fuelSurcharge;
+    if (patch.adminFee !== undefined) call.adminFee = patch.adminFee;
+    if (patch.otherExcluded !== undefined) call.otherExcluded = patch.otherExcluded;
+    if (patch.otherExcludedNote !== undefined) call.otherExcludedNote = patch.otherExcludedNote.slice(0, 200);
+  }
+  return { calls, missing };
 }
 
 export function writeAllowed(week: { locked: boolean; finalized: boolean }, unlock: boolean): string | null {
