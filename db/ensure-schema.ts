@@ -315,6 +315,76 @@ const TABLE_STATEMENTS = [
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS payroll_shop_financials (
+    week_start TEXT PRIMARY KEY,
+    end_date TEXT NOT NULL,
+    source TEXT NOT NULL,
+    profit_sales REAL NOT NULL,
+    parts_other REAL NOT NULL,
+    sublet REAL NOT NULL,
+    parts_cost REAL NOT NULL DEFAULT 0,
+    fees_cost REAL NOT NULL DEFAULT 0,
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    captured_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS payroll_pin_guard (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    failures INTEGER NOT NULL DEFAULT 0,
+    locked_until TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS payroll_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    settings_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS payroll_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    source TEXT NOT NULL,
+    action TEXT NOT NULL,
+    week_start TEXT NOT NULL DEFAULT '',
+    employee TEXT NOT NULL DEFAULT '',
+    detail_json TEXT NOT NULL DEFAULT '{}'
+  )`,
+  `CREATE INDEX IF NOT EXISTS payroll_audit_week_idx ON payroll_audit (week_start, id DESC)`,
+  `CREATE TABLE IF NOT EXISTS payroll_tow_entries (
+    id TEXT PRIMARY KEY,
+    week_start TEXT NOT NULL,
+    driver_id TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    entry_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS payroll_tow_week_idx ON payroll_tow_entries (week_start, driver_id)`,
+  `CREATE TABLE IF NOT EXISTS payroll_requests (
+    id TEXT PRIMARY KEY,
+    submitter TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    type TEXT NOT NULL,
+    driver_id TEXT NOT NULL DEFAULT '',
+    employee_id TEXT NOT NULL DEFAULT '',
+    week_start TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'new',
+    resolution_note TEXT NOT NULL DEFAULT '',
+    links_json TEXT NOT NULL DEFAULT '[]',
+    notification_status TEXT NOT NULL DEFAULT 'pending',
+    notification_error TEXT NOT NULL DEFAULT '',
+    notification_attempts INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE INDEX IF NOT EXISTS payroll_requests_status_idx ON payroll_requests (status, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS payroll_request_files (
+    id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    r2_key TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS payroll_request_files_request_idx ON payroll_request_files (request_id)`,
   // Writer schedule inbox (same definition as app/tech-board/schedule-requests.ts and drizzle/0005).
   `CREATE TABLE IF NOT EXISTS board_schedule_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

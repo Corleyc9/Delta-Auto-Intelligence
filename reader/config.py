@@ -82,6 +82,10 @@ class Config:
     wip_audit_minutes: int = DEFAULT_WIP_AUDIT_MINUTES
     vehicle_history_mode: str = DEFAULT_VEHICLE_HISTORY_MODE
     verify_offboard_label_checks: bool = DEFAULT_VERIFY_OFFBOARD_LABEL_CHECKS
+    # Towbook is a separate site. Leave the URL empty until someone signs the
+    # shop PC Chrome profile into Towbook and pastes a report address.
+    towbook_enabled: bool = False
+    towbook_report_url: str = ""
 
 
 def save_config(config: Config) -> None:
@@ -145,6 +149,8 @@ def upgrade_loaded_config(raw: dict) -> dict:
     data["verify_offboard_label_checks"] = normalize_verify_offboard_label_checks(
         data.get("verify_offboard_label_checks", DEFAULT_VERIFY_OFFBOARD_LABEL_CHECKS)
     )
+    data["towbook_enabled"] = normalize_verify_offboard_label_checks(data.get("towbook_enabled", False))
+    data["towbook_report_url"] = str(data.get("towbook_report_url") or "").strip()
     return data
 
 

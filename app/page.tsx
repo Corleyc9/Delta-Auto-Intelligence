@@ -271,10 +271,11 @@ export default function Home() {
   ).length;
 
   useEffect(() => {
-    if (window.location.pathname.replace(/\/$/, "") === "/tech-board") setNav("Tech Board");
+    const path = window.location.pathname.replace(/\/$/, "") || "/";
+    if (path === "/tech-board") setNav("Tech Board");
+    if (path === "/payroll") setNav("Payroll");
     const standalone = window.matchMedia("(display-mode: standalone)").matches
       || Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
-    const path = window.location.pathname.replace(/\/$/, "") || "/";
     if (standalone && path === "/") window.location.replace("/tech");
   }, []);
 
@@ -1331,7 +1332,10 @@ export default function Home() {
     <main className="app-shell">
       <SideRail nav={nav} onNavigate={(label) => {
         setNav(label);
-        if (typeof window !== "undefined") window.history.replaceState(null, "", label === "Tech Board" ? "/tech-board" : "/");
+        if (typeof window !== "undefined") {
+          const path = label === "Tech Board" ? "/tech-board" : label === "Payroll" ? "/payroll" : "/";
+          window.history.replaceState(null, "", path);
+        }
         if (label === "Reader") setConnectionOpen(true);
         if (label === "Settings") setAiSetupOpen(true);
       }} />
