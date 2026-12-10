@@ -1,4 +1,4 @@
-const CACHE = "delta-auto-shell-v2";
+const CACHE = "delta-auto-shell-v3";
 const SHELL = [
   "/",
   "/tech",
@@ -31,8 +31,10 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
 
   // Live shop data must always come from the server.
+  // Replay a fresh request. Forwarding event.request unchanged hangs in Safari when the
+  // page set cache: "no-store" or a Cache-Control request header, and no network call is logged.
   if (url.pathname.startsWith("/api/")) {
-    event.respondWith(fetch(request));
+    event.respondWith(fetch(url.toString(), { credentials: "include", cache: "no-cache" }));
     return;
   }
 

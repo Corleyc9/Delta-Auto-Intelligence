@@ -7,6 +7,26 @@ export const PIN_COOKIE = "delta_payroll_session";
 
 export type PinGuard = { failures: number; lockedUntil: number };
 
+export const PIN_STATUS_TIMEOUT_MS = 8000;
+
+/**
+ * Status check request. Do not set a Cache-Control request header or cache: "no-store".
+ * The service worker replays GET /api requests with fetch(request), and Safari never
+ * settles that replay, so the PIN screen stays on "Checking access" with no network entry.
+ * The response itself is Cache-Control: no-store. The query string bypasses an old cached GET.
+ */
+export function payrollSessionRequest(now = Date.now()): { url: string; init: RequestInit } {
+  return { url: `/api/payroll/session?_=${now}`, init: { credentials: "same-origin" } };
+}
+
+export function pinStatusTimeout(ms = PIN_STATUS_TIMEOUT_MS): { promise: Promise<never>; cancel: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const promise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("timeout")), ms);
+  });
+  return { promise, cancel: () => { if (timer) clearTimeout(timer); } };
+}
+
 /** What the payroll gate should show after GET /api/payroll/session. A failed check is not an enter-PIN screen. */
 export function pinScreenForStatus(status: number, data: { configured?: boolean; source?: string; authenticated?: boolean } | null): "create" | "enter" | "ready" | "error" {
   if (status < 200 || status >= 300 || !data) return "error";
