@@ -327,6 +327,14 @@ const TABLE_STATEMENTS = [
     detail_json TEXT NOT NULL DEFAULT '{}',
     captured_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS payroll_local_auth (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    pin_salt TEXT NOT NULL DEFAULT '',
+    pin_hash TEXT NOT NULL DEFAULT '',
+    pin_iterations INTEGER NOT NULL DEFAULT 0,
+    bot_key_hash TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS payroll_pin_guard (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     failures INTEGER NOT NULL DEFAULT 0,
