@@ -14,16 +14,30 @@ export function money(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
-/** Full years from hire date through the pay week. 5+ years is 70%, 2–5 is 30%, under 2 is 0%. */
+/** 5+ years is 70%, 2–5 is 30%, under 2 is 0%. */
+export function tenureFromYears(years: number): { years: number; percent: number } {
+  const whole = Math.floor(years);
+  if (whole >= 5) return { years: whole, percent: 70 };
+  if (whole >= 2) return { years: whole, percent: 30 };
+  return { years: Math.max(0, whole), percent: 0 };
+}
+
+/** Full years from hire date through the pay week. */
 export function tenureShare(hireDate: string, asOf: string): { years: number; percent: number } {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(hireDate) || !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return { years: 0, percent: 0 };
   const [hireYear, hireMonth, hireDay] = hireDate.split("-").map(Number);
   const [asOfYear, asOfMonth, asOfDay] = asOf.split("-").map(Number);
   let years = asOfYear - hireYear;
   if (asOfMonth < hireMonth || (asOfMonth === hireMonth && asOfDay < hireDay)) years -= 1;
-  if (years >= 5) return { years, percent: 70 };
-  if (years >= 2) return { years, percent: 30 };
-  return { years: Math.max(0, years), percent: 0 };
+  return tenureFromYears(years);
+}
+
+/** Total experience wins. A blank experience field falls back to time since the hire date. */
+export function writerTenure(person: { hireDate?: string; experienceYears?: number | null }, asOf: string): { years: number; percent: number; source: "experience" | "hire_date" } {
+  if (person.experienceYears != null && Number.isFinite(person.experienceYears)) {
+    return { ...tenureFromYears(person.experienceYears), source: "experience" };
+  }
+  return { ...tenureShare(person.hireDate || "", asOf), source: "hire_date" };
 }
 
 export function payWeekContaining(date: string, weekStartDay = 3): { start: string; end: string } {
@@ -404,6 +418,7 @@ export type WriterPayLine = {
   inPool: boolean;
   hireDate: string;
   tenureYears: number;
+  tenureSource: "experience" | "hire_date";
   /** This week's base, used even when the tenure share is 0%. */
   baseSalary: number;
   splitPercent: number;
@@ -531,7 +546,7 @@ export function calculateWeek(input: {
     const inPool = person.inPool !== false;
     const sales = inPool ? (manual ?? live?.amount ?? 0) : 0;
     const salesSource = !inPool ? "manual" as const : manual != null ? "manual" as const : live?.source ?? "missing";
-    const tenure = tenureShare(person.hireDate || "", asOf);
+    const tenure = writerTenure(person, asOf);
     const baseSalary = week.writerBases?.[person.id] ?? person.baseSalary ?? 0;
     return { person, sales, salesSource, inPool, tenure, baseSalary };
   });
@@ -545,7 +560,7 @@ export function calculateWeek(input: {
   }
   const people: WriterPayLine[] = writerPeople.map(({ person, sales, salesSource, inPool, tenure, baseSalary }) => ({
     id: person.id, name: person.name, sales: money(sales), salesSource, inPool,
-    hireDate: person.hireDate || "", tenureYears: tenure.years, baseSalary: money(baseSalary),
+    hireDate: person.hireDate || "", tenureYears: tenure.years, tenureSource: tenure.source, baseSalary: money(baseSalary),
     splitPercent: inPool ? tenure.percent : 0,
     share: pool < 0 || !inPool ? 0 : money(pool * (tenure.percent / 100)),
   }));

@@ -49,8 +49,10 @@ export type WriterPlan = {
   baseSalary: number;
   /** salary: a salary portion. hourly: enter that week's hourly total pay. */
   payStyle: "salary" | "hourly";
-  /** YYYY-MM-DD. Tenure as of the pay week sets the leftover share. */
+  /** YYYY-MM-DD. Time at Delta, used only when years of experience is blank. */
   hireDate: string;
+  /** Total years of experience. When set, this picks the share instead of the hire date. */
+  experienceYears: number | null;
   /** Posted sales of writers in the pool are combined. A service manager is left out. */
   inPool: boolean;
   /** Kept so older saved settings still load. Pay uses tenure, not this percent. */

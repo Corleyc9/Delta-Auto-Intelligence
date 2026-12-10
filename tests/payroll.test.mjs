@@ -15,6 +15,7 @@ import {
   replaceTowBatch,
   sheetMissingChecks,
   tenureShare,
+  writerTenure,
   writeAllowed,
 } from "../app/payroll/engine.ts";
 import { pinAttempt, payrollSessionValid, payrollSessionCookie, verifyPin } from "../app/payroll/pin.ts";
@@ -376,10 +377,21 @@ test("QuickBooks billed-hours line is tier total minus the base hourly rate", ()
 });
 
 test("writer leftover is split by tenure and a negative leftover pays zero", () => {
-  assert.equal(tenureShare("2018-01-01", "2026-12-10").percent, 70);
-  assert.equal(tenureShare("2025-06-01", "2026-12-10").percent, 0);
-  assert.equal(tenureShare("2025-06-01", "2027-05-31").percent, 0);
-  assert.equal(tenureShare("2025-06-01", "2027-06-01").percent, 30);
+  assert.equal(tenureShare("2024-02-07", "2026-12-10").percent, 30);
+  assert.equal(writerTenure({ hireDate: "2024-02-07", experienceYears: 5 }, "2026-12-10").percent, 70);
+  assert.equal(writerTenure({ hireDate: "2024-02-07", experienceYears: 5 }, "2026-12-10").source, "experience");
+  assert.equal(tenureShare("2026-01-19", "2026-12-10").percent, 0);
+  assert.equal(tenureShare("2026-01-19", "2028-01-18").percent, 0);
+  assert.equal(tenureShare("2026-01-19", "2028-01-19").percent, 30);
+  const kody = settings.writers.people.find((person) => person.id === "kody");
+  const andrea = settings.writers.people.find((person) => person.id === "andrea");
+  assert.equal(kody.hireDate, "2024-02-07");
+  assert.equal(kody.experienceYears, 5);
+  assert.equal(andrea.hireDate, "2026-01-19");
+  assert.equal(andrea.experienceYears, null);
+  assert.equal(writerTenure(kody, "2026-12-10").percent, 70);
+  assert.equal(writerTenure(andrea, "2028-01-18").percent, 0);
+  assert.equal(writerTenure(andrea, "2028-01-19").percent, 30);
   const people = [
     { id: "a", name: "Writer A", aliases: [], baseSalary: 1000, payStyle: "salary", hireDate: "2020-01-01", inPool: true, splitPercent: 0 },
     { id: "b", name: "Writer B", aliases: [], baseSalary: 880, payStyle: "hourly", hireDate: "2025-01-01", inPool: true, splitPercent: 100 },

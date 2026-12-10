@@ -164,8 +164,8 @@ export function defaultSettings(): PayrollSettings {
       commissionPercent: 8,
       baseSalaries: 1880,
       people: [
-        { id: "kody", name: "Kody Whobrey", aliases: ["Kody", "Kody Whobrey", "KW"], baseSalary: 0, payStyle: "salary", hireDate: "2018-01-01", inPool: true, splitPercent: 70 },
-        { id: "andrea", name: "Andrea Wilson", aliases: ["Andrea", "Andrea Wilson", "AW"], baseSalary: 0, payStyle: "hourly", hireDate: "2025-06-01", inPool: true, splitPercent: 0 },
+        { id: "kody", name: "Kody Whobrey", aliases: ["Kody", "Kody Whobrey", "KW"], baseSalary: 0, payStyle: "salary", hireDate: "2024-02-07", experienceYears: 5, inPool: true, splitPercent: 70 },
+        { id: "andrea", name: "Andrea Wilson", aliases: ["Andrea", "Andrea Wilson", "AW"], baseSalary: 0, payStyle: "hourly", hireDate: "2026-01-19", experienceYears: null, inPool: true, splitPercent: 0 },
       ],
     },
     manager: {

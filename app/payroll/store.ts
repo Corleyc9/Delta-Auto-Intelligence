@@ -13,6 +13,13 @@ export type Sql = {
   };
 };
 
+const placeholderHireDates: Record<string, string> = { kody: "2018-01-01", andrea: "2025-06-01" };
+
+function correctedHireDate(id: string, stored: string | undefined, fallback: string): string {
+  if (!stored || stored === placeholderHireDates[id]) return fallback;
+  return stored;
+}
+
 function sameBrackets(left: ManagerBracket[], right: ManagerBracket[]): boolean {
   return left.length === right.length && left.every((item, index) => item.min === right[index].min && item.max === right[index].max && item.rate === right[index].rate);
 }
@@ -43,7 +50,8 @@ export function mergeSettings(stored: Partial<PayrollSettings> | null | undefine
             splitPercent: 0,
             ...(fallback ?? {}),
             ...person,
-            hireDate: person.hireDate || fallback?.hireDate || "",
+            hireDate: correctedHireDate(person.id, person.hireDate, fallback?.hireDate || ""),
+            experienceYears: Object.prototype.hasOwnProperty.call(person, "experienceYears") ? person.experienceYears ?? null : (fallback?.experienceYears ?? null),
           };
         })
         : base.writers.people,
