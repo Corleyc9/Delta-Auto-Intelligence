@@ -1,3 +1,4 @@
+import { requireApiUser } from "@/app/chatgpt-auth";
 import { headers } from "next/headers";
 
 const COOKIE = "delta_payroll_session";
@@ -40,4 +41,8 @@ export async function payrollCookie() {
   return `${COOKIE}=${expires}.${await sign(expires, value.secret)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${HOURS * 3600}`;
 }
 export function clearPayrollCookie() { return `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`; }
-export async function requirePayroll() { return (await payrollAuthorized()) ? null : Response.json({ error: "Payroll password required" }, { status: 401 }); }
+/** Payroll uses the dashboard login. That user is the shop manager. Tech PIN sessions are blocked in the worker. */
+export async function requirePayroll() {
+  const user = await requireApiUser();
+  return user instanceof Response ? user : null;
+}

@@ -96,7 +96,12 @@ button { color: inherit; }
 .payroll-metrics small, .payroll-page label { color: var(--dim); font-size: 9px; text-transform: uppercase; letter-spacing: .04em; }
 .payroll-metrics strong { font-size: 10px; }
 .payroll-page label { display: grid; gap: 5px; margin-top: 10px; }
-.payroll-page input, .payroll-page select { width: 100%; font-size: 12px; }
+.payroll-page input, .payroll-page select, .payroll-page textarea { width: 100%; font-size: 12px; }
+.payroll-page textarea { min-height: 72px; padding: 8px 11px; border: 1px solid #414850; border-radius: 7px; background: #0d1013; color: var(--white); }
+@media print {
+  .side-rail, .topbar, .status-banners, .no-print { display: none !important; }
+  .payroll-page, .payroll-tech, .payroll-wide-card { color: #111; background: #fff; }
+}
 .payroll-input-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
 .payroll-input-grid.four { grid-template-columns: repeat(4, 1fr); }
 .payroll-result-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }

@@ -1,0 +1,162 @@
+import { defaultSettings } from "./defaults.ts";
+import type { PayrollActor } from "./access.ts";
+import { payWeekContaining, type TowCall } from "./engine.ts";
+import { emptyWeekState, type PayrollSettings, type RequestStatus, type WeekState } from "./types.ts";
+
+export type Sql = {
+  prepare(query: string): {
+    bind(...args: unknown[]): {
+      first<T>(): Promise<T | null>;
+      all<T>(): Promise<{ results?: T[] }>;
+      run(): Promise<unknown>;
+    };
+  };
+};
+
+export function mergeSettings(stored: Partial<PayrollSettings> | null | undefined): PayrollSettings {
+  const base = defaultSettings();
+  if (!stored || typeof stored !== "object") return base;
+  return {
+    ...base,
+    ...stored,
+    businessHours: { ...base.businessHours, ...(stored.businessHours ?? {}) },
+    writers: {
+      ...base.writers,
+      ...(stored.writers ?? {}),
+      people: stored.writers?.people?.length ? stored.writers.people : base.writers.people,
+    },
+    manager: { ...base.manager, ...(stored.manager ?? {}), brackets: stored.manager?.brackets?.length ? stored.manager.brackets : base.manager.brackets },
+    technicians: stored.technicians?.length ? stored.technicians : base.technicians,
+    drivers: stored.drivers?.length ? stored.drivers : base.drivers,
+    holidays: stored.holidays?.length ? stored.holidays : base.holidays,
+    excludedCategories: stored.excludedCategories?.length ? stored.excludedCategories : base.excludedCategories,
+    towAddons: stored.towAddons?.length ? stored.towAddons : base.towAddons,
+  };
+}
+
+export function normalizeWeek(raw: unknown): WeekState {
+  if (!raw || typeof raw !== "object" || !Array.isArray((raw as WeekState).adjustments)) return emptyWeekState();
+  const value = raw as WeekState;
+  const empty = emptyWeekState();
+  return {
+    ...empty,
+    ...value,
+    hourOverrides: value.hourOverrides ?? {},
+    baseHourOverrides: value.baseHourOverrides ?? {},
+    writerSales: value.writerSales ?? {},
+    manager: { ...empty.manager, ...(value.manager ?? {}) },
+    adjustments: value.adjustments ?? [],
+  };
+}
+
+export async function readSettings(db: Sql): Promise<PayrollSettings> {
+  const row = await db.prepare(`SELECT settings_json FROM payroll_settings WHERE id = 1`).bind().first<{ settings_json: string }>();
+  if (!row) return defaultSettings();
+  try { return mergeSettings(JSON.parse(row.settings_json) as PayrollSettings); } catch { return defaultSettings(); }
+}
+
+export async function writeSettings(db: Sql, settings: PayrollSettings, actor: PayrollActor) {
+  const updatedAt = new Date().toISOString();
+  await db.prepare(
+    `INSERT INTO payroll_settings (id, settings_json, updated_at) VALUES (1, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET settings_json = excluded.settings_json, updated_at = excluded.updated_at`,
+  ).bind(JSON.stringify(settings), updatedAt).run();
+  await audit(db, actor, "save_settings", "", "", { tierRule: settings.tierRule });
+  return updatedAt;
+}
+
+export async function readWeek(db: Sql, weekStart: string): Promise<WeekState> {
+  const row = await db.prepare(`SELECT inputs_json FROM payroll_week_inputs WHERE week_start = ?`).bind(weekStart).first<{ inputs_json: string }>();
+  if (!row) return emptyWeekState();
+  try { return normalizeWeek(JSON.parse(row.inputs_json)); } catch { return emptyWeekState(); }
+}
+
+export async function writeWeek(db: Sql, weekStart: string, week: WeekState, actor: PayrollActor, action = "save_week") {
+  const updatedAt = new Date().toISOString();
+  await db.prepare(
+    `INSERT INTO payroll_week_inputs (week_start, inputs_json, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(week_start) DO UPDATE SET inputs_json = excluded.inputs_json, updated_at = excluded.updated_at`,
+  ).bind(weekStart, JSON.stringify(week), updatedAt).run();
+  await audit(db, actor, action, weekStart, "", { locked: week.locked, finalized: week.finalized });
+  return updatedAt;
+}
+
+export async function readTows(db: Sql, weekStart: string, driverId = ""): Promise<TowCall[]> {
+  const query = driverId
+    ? `SELECT entry_json FROM payroll_tow_entries WHERE week_start = ? AND driver_id = ? ORDER BY entry_date, id`
+    : `SELECT entry_json FROM payroll_tow_entries WHERE week_start = ? ORDER BY driver_id, entry_date, id`;
+  const bound = driverId ? db.prepare(query).bind(weekStart, driverId) : db.prepare(query).bind(weekStart);
+  const rows = await bound.all<{ entry_json: string }>();
+  return (rows.results ?? []).map((row) => JSON.parse(row.entry_json) as TowCall);
+}
+
+export async function replaceBatch(db: Sql, weekStart: string, driverId: string, batchId: string, calls: TowCall[], actor: PayrollActor) {
+  const updatedAt = new Date().toISOString();
+  await db.prepare(`DELETE FROM payroll_tow_entries WHERE week_start = ? AND driver_id = ? AND batch_id = ?`).bind(weekStart, driverId, batchId).run();
+  for (const call of calls) {
+    await db.prepare(
+      `INSERT INTO payroll_tow_entries (id, week_start, driver_id, batch_id, entry_json, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+    ).bind(call.id, weekStart, driverId, batchId, JSON.stringify(call), updatedAt).run();
+  }
+  await audit(db, actor, "replace_tow_batch", weekStart, driverId, { batchId, count: calls.length });
+  return updatedAt;
+}
+
+export async function deleteTow(db: Sql, id: string, actor: PayrollActor) {
+  const row = await db.prepare(`SELECT entry_json FROM payroll_tow_entries WHERE id = ?`).bind(id).first<{ entry_json: string }>();
+  if (!row) return false;
+  const call = JSON.parse(row.entry_json) as TowCall;
+  await db.prepare(`DELETE FROM payroll_tow_entries WHERE id = ?`).bind(id).run();
+  await audit(db, actor, "delete_tow", call.weekStart, call.driverId, { id });
+  return true;
+}
+
+export async function audit(db: Sql, actor: PayrollActor, action: string, weekStart: string, employee: string, detail: unknown) {
+  await db.prepare(
+    `INSERT INTO payroll_audit (at, actor, source, action, week_start, employee, detail_json) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(new Date().toISOString(), actor.actor, actor.source, action, weekStart, employee, JSON.stringify({ ...asRecord(detail), name: actor.name })).run();
+}
+
+function asRecord(detail: unknown): Record<string, unknown> {
+  return detail && typeof detail === "object" ? detail as Record<string, unknown> : { detail };
+}
+
+export function normalizeWeekStart(date: string, weekStartDay: number): string {
+  return payWeekContaining(date, weekStartDay).start;
+}
+
+export type RequestRow = {
+  id: string;
+  submitter: string;
+  created_at: string;
+  updated_at: string;
+  type: string;
+  driver_id: string;
+  employee_id: string;
+  week_start: string;
+  text: string;
+  status: RequestStatus;
+  resolution_note: string;
+  links_json: string;
+  notification_status: string;
+  notification_error: string;
+  notification_attempts: number;
+};
+
+export async function listRequests(db: Sql, status: string): Promise<RequestRow[]> {
+  const open = status === "open" || !status;
+  const query = open
+    ? `SELECT * FROM payroll_requests WHERE status IN ('new', 'in_progress', 'needs_review') ORDER BY created_at DESC LIMIT 200`
+    : `SELECT * FROM payroll_requests ORDER BY created_at DESC LIMIT 200`;
+  const rows = await db.prepare(query).bind().all<RequestRow>();
+  return rows.results ?? [];
+}
+
+export async function readRequest(db: Sql, id: string): Promise<RequestRow | null> {
+  return db.prepare(`SELECT * FROM payroll_requests WHERE id = ?`).bind(id).first<RequestRow>();
+}
+
+export async function requestFiles(db: Sql, requestId: string) {
+  const rows = await db.prepare(`SELECT id, filename, content_type, size, r2_key FROM payroll_request_files WHERE request_id = ? ORDER BY filename`).bind(requestId).all<{ id: string; filename: string; content_type: string; size: number; r2_key: string }>();
+  return rows.results ?? [];
+}

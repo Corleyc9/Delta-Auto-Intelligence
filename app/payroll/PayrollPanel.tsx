@@ -1,91 +1,407 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { MANAGER_BRACKETS, TECH_PAY_PLANS, tierForHours } from "./config";
-import { emptyPayrollInputs, PayrollInputs } from "./types";
+import { centralCalendarDay } from "../lib/calendar";
+import { defaultSettings } from "./defaults";
+import { calculateWeek, formatClock, parseClock, payWeekContaining, sheetMissingChecks, weekCsv, type TowCall } from "./engine";
+import { overpaymentReport, towBacktest } from "./report";
+import historyJson from "./sheet-history.json";
+import { priorRatesFor } from "./service";
+import { emptyWeekState, type Holiday, type PayrollSettings, type WeekState } from "./types";
 
-type Snapshot = { startDate: string; endDate: string; technicians: Array<{ name: string; billedHours: number }> } | null;
-type WriterSnapshot = { writers: Array<{ name: string; statuses: Record<string, { amount: number }> }> } | null;
-type Props = { weekly: Snapshot; lastWeek: Snapshot; weeklyWriters: WriterSnapshot; lastWeekWriters: WriterSnapshot };
+type Bundle = {
+  weekStart: string;
+  weekEnd: string;
+  due: string;
+  locked: boolean;
+  finalized: boolean;
+  week: WeekState;
+  sources: {
+    technicians: Array<{ name: string; billedHours: number }>;
+    writers: Array<{ name: string; posted: number | null }>;
+    shop: { grossProfit: number; totalSales: number } | null;
+    notes: string[];
+  };
+  tows: TowCall[];
+};
 
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
-const numberValue = (value: string) => Number(value) || 0;
+const history = historyJson as { techs: Parameters<typeof overpaymentReport>[0]; tows: Parameters<typeof towBacktest>[0] };
+const DAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-export default function PayrollPanel({ weekly, lastWeek, weeklyWriters, lastWeekWriters }: Props) {
-  const [authorized, setAuthorized] = useState(false);
-  const [configured, setConfigured] = useState(true);
-  const [password, setPassword] = useState("");
+export default function PayrollPanel(_props: { weekly?: unknown; lastWeek?: unknown; weeklyWriters?: unknown; lastWeekWriters?: unknown }) {
+  void _props;
+  const [tab, setTab] = useState<"week" | "inbox" | "report" | "settings">("week");
+  const [weekDate, setWeekDate] = useState(centralCalendarDay());
+  const [settings, setSettings] = useState<PayrollSettings>(defaultSettings());
+  const [week, setWeek] = useState<WeekState>(emptyWeekState());
+  const [bundle, setBundle] = useState<Bundle | null>(null);
   const [error, setError] = useState("");
-  const [period, setPeriod] = useState<"weekly" | "last_week">("weekly");
-  const [inputs, setInputs] = useState<PayrollInputs>(emptyPayrollInputs());
-  const [loaded, setLoaded] = useState(false);
-  const [savedAt, setSavedAt] = useState<string | null>(null);
-  const snapshot = period === "weekly" ? weekly : lastWeek;
-  const writers = period === "weekly" ? weeklyWriters : lastWeekWriters;
-  const weekStart = snapshot?.startDate || "";
+  const [savedAt, setSavedAt] = useState("");
+  const range = payWeekContaining(weekDate, settings.weekStartDay);
 
-  useEffect(() => { fetch("/api/payroll/session", { cache: "no-store" }).then((r) => r.json()).then((data) => { setAuthorized(Boolean(data.authenticated)); setConfigured(Boolean(data.configured)); }); }, []);
   useEffect(() => {
-    if (!authorized || !weekStart) return;
-    setLoaded(false);
-    fetch(`/api/payroll/inputs?weekStart=${weekStart}`, { cache: "no-store" }).then((r) => r.json()).then((data) => { setInputs(data.inputs || emptyPayrollInputs()); setSavedAt(data.updatedAt || null); setLoaded(true); });
-  }, [authorized, weekStart]);
-  useEffect(() => {
-    if (!authorized || !weekStart || !loaded) return;
-    const timer = window.setTimeout(() => fetch("/api/payroll/inputs", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ weekStart, inputs }) }).then((r) => r.json()).then((data) => { if (data.updatedAt) setSavedAt(data.updatedAt); }), 900);
-    return () => window.clearTimeout(timer);
-  }, [inputs, authorized, weekStart, loaded]);
+    fetch("/api/payroll/settings", { cache: "no-store" }).then((response) => response.json()).then((data) => { if (data.settings) setSettings(data.settings); }).catch(() => setError("Could not load payroll settings."));
+  }, []);
 
-  async function unlock(event: FormEvent) {
-    event.preventDefault(); setError("");
-    const response = await fetch("/api/payroll/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password }) });
-    const data = await response.json(); if (!response.ok) { setError(data.error || "Unable to unlock payroll."); return; }
-    setAuthorized(true); setPassword("");
+  useEffect(() => {
+    let cancel = false;
+    fetch(`/api/payroll/week?week=${range.start}`, { cache: "no-store" }).then(async (response) => {
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load the week");
+      if (cancel) return;
+      setBundle(data);
+      setWeek(data.week || emptyWeekState());
+      setError("");
+    }).catch((caught) => { if (!cancel) setError(caught instanceof Error ? caught.message : "Could not load the week"); });
+    return () => { cancel = true; };
+  }, [range.start]);
+
+  const payroll = useMemo(() => {
+    if (!bundle) return null;
+    const result = calculateWeek({
+      settings,
+      week,
+      hours: hoursFrom(settings, week, bundle),
+      priorRates: priorRatesFor(settings, range.start),
+      writerSales: salesFrom(settings, week, bundle),
+      tows: bundle.tows || [],
+      today: centralCalendarDay(),
+    });
+    const present = new Set((bundle.tows || []).map((call) => call.driverId));
+    result.checks.push(...sheetMissingChecks({ settings, weekStart: range.start, today: centralCalendarDay(), driversWithEntries: present }));
+    return result;
+  }, [bundle, settings, week, range.start]);
+
+  async function saveWeek(next = week, unlock = false) {
+    const response = await fetch("/api/payroll/week", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ weekStart: range.start, week: next, unlock }) });
+    const data = await response.json();
+    if (!response.ok) { setError(data.error || "Could not save"); return; }
+    setSavedAt(data.updatedAt || new Date().toISOString());
+    setWeek(data.week || next);
+    setBundle(data);
+    setError("");
   }
-  async function lock() { await fetch("/api/payroll/session", { method: "DELETE" }); setAuthorized(false); setInputs(emptyPayrollInputs()); }
-  function techInput(name: string) { return inputs.techs[name] || { tierOverride: null, holiday: 0, reimbursement: 0, other: 0, notes: "" }; }
-  function setTech(name: string, change: Partial<ReturnType<typeof techInput>>) { setInputs((current) => ({ ...current, techs: { ...current.techs, [name]: { ...techInput(name), ...change } } })); }
-  function liveHours(name: string) { return snapshot?.technicians.find((tech) => tech.name.toLowerCase() === name.toLowerCase())?.billedHours || 0; }
-  function posted(name: string) { return writers?.writers.find((writer) => writer.name.toLowerCase().includes(name.toLowerCase()))?.statuses?.Posted?.amount || 0; }
 
-  const techRows = useMemo(() => Object.entries(TECH_PAY_PLANS).map(([name, plan]) => {
-    const actual = liveHours(name); const autoTier = tierForHours(plan, actual); const adjustment = techInput(name);
-    const tier = adjustment.tierOverride ?? autoTier; const rate = plan.rates[tier];
-    const progressivePay = actual * rate;
-    const hourlyBasePay = actual * plan.baseHourlyRate;
-    const guaranteedBasePay = plan.guaranteedPay ?? (plan.guaranteedHours || 0) * plan.baseHourlyRate;
-    const quickBooksBasePay = Math.max(hourlyBasePay, guaranteedBasePay);
-    const totalTechPay = Math.max(progressivePay, quickBooksBasePay);
-    const billedHoursPay = Math.max(0, totalTechPay - quickBooksBasePay);
-    const finalPay = totalTechPay + adjustment.holiday + adjustment.reimbursement + adjustment.other;
-    return { name, plan, actual, autoTier, adjustment, tier, rate, progressivePay,
-      quickBooksBasePay, billedHoursPay, totalTechPay, finalPay };
-  }), [snapshot, inputs.techs]);
-  const kodyPosted = posted("Kody"); const andreaPosted = posted("Andrea");
-  const combinedPosted = kodyPosted + andreaPosted;
-  const afterDeduction = Math.max(0, combinedPosted - inputs.writers.miscDeduction);
-  const commissionPool = afterDeduction * .08;
-  const andreaHourlyPay = Number(inputs.writers.andrea.baseSalary) || 0;
-  const remainingPool = Math.max(0, commissionPool - 1000 - andreaHourlyPay);
-  const kodyCommission = remainingPool * .70;
-  const andreaCommissionPlaceholder = remainingPool * .30;
-  const kodyTotal = 1000 + kodyCommission;
-  const andreaTotal = andreaHourlyPay;
-  const managerProfit = Math.max(0, (Number(inputs.manager.profitSales) || 0) - (Number(inputs.manager.sublet) || 0));
-  const managerRate = MANAGER_BRACKETS.reduce((rate, bracket) => managerProfit >= bracket.minimum ? bracket.rate : rate, 0);
-  const managerTotal = managerProfit * managerRate;
-  const towingRows = Object.entries(inputs.towing).map(([name, row]) => ({ name, ...row, total: row.jobTotal + row.nightBonus + row.weekdayBonus }));
-  const grandTotal = techRows.reduce((sum, row) => sum + row.finalPay, 0) + kodyTotal + andreaTotal + managerTotal + towingRows.reduce((sum, row) => sum + row.total, 0);
+  async function saveSettings(next: PayrollSettings) {
+    const response = await fetch("/api/payroll/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settings: next }) });
+    const data = await response.json();
+    if (!response.ok) { setError(data.error || "Could not save settings"); return; }
+    setSettings(data.settings || next);
+    setSavedAt(data.updatedAt || "");
+  }
 
-  if (!authorized) return <section className="payroll-lock"><div className="payroll-lock-card"><div className="login-mark">$</div><p className="eyebrow">CONFIDENTIAL</p><h2>Payroll Calculator</h2><p>This area requires the separate payroll password.</p>{!configured && <div className="login-error">Payroll secrets have not been configured yet.</div>}<form onSubmit={unlock}><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Payroll password" autoFocus required /><button type="submit" disabled={!configured}>Unlock payroll</button>{error && <div className="login-error">{error}</div>}</form></div></section>;
+  function downloadCsv() {
+    if (!payroll) return;
+    const blob = new Blob([weekCsv(payroll)], { type: "text/csv" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `payroll-${range.start}.csv`;
+    link.click();
+  }
+
+  const locked = Boolean(week.locked || week.finalized);
 
   return <section className="payroll-page">
-    <div className="page-heading"><div><p className="panel-kicker">CONFIDENTIAL · CALCULATOR ONLY</p><h2>Weekly Payroll Worksheet</h2><p>Wednesday–Tuesday calculations. Review Thursday; actual payroll is submitted separately.</p></div><div className="payroll-heading-actions"><div className="lead-tabs"><button className={period === "weekly" ? "active" : ""} onClick={() => setPeriod("weekly")}>This week</button><button className={period === "last_week" ? "active" : ""} onClick={() => setPeriod("last_week")}>Last week</button></div><button className="payroll-lock-button" onClick={lock}>Lock payroll</button></div></div>
-    <div className="payroll-save-line"><strong>{snapshot ? `${snapshot.startDate} – ${snapshot.endDate}` : "Waiting for live weekly data"}</strong><span>{savedAt ? `Saved ${new Date(savedAt).toLocaleString()}` : "Manual entries autosave"}</span></div>
-    <div className="payroll-total"><small>Calculated payroll total</small><strong>{money.format(grandTotal)}</strong><span>Worksheet estimate — does not submit payroll</span></div>
-    <h3 className="payroll-section-title">Technicians</h3><div className="payroll-tech-grid">{techRows.map((row) => <article className="payroll-tech" key={row.name}><div className="payroll-card-title"><div><strong>{row.name}</strong><span>{row.actual.toFixed(2)} live billed hours</span></div><b>{money.format(row.finalPay)}</b></div>{row.plan.warning && <div className="payroll-warning">{row.plan.warning}</div>}<div className="payroll-metrics"><span><small>Auto tier</small><strong>{row.plan.thresholds[row.autoTier]} hrs @ {money.format(row.plan.rates[row.autoTier])}</strong></span><span><small>Selected rate</small><strong>{money.format(row.rate)}/hr</strong></span><span><small>Progressive pay</small><strong>{money.format(row.progressivePay)}</strong></span><span><small>QuickBooks base pay</small><strong>{money.format(row.quickBooksBasePay)}</strong></span><span><small>QuickBooks billed hours</small><strong>{money.format(row.billedHoursPay)}</strong></span></div><label>Tier override<select value={row.adjustment.tierOverride ?? ""} onChange={(e) => setTech(row.name, { tierOverride: e.target.value === "" ? null : Number(e.target.value) })}><option value="">Auto ({row.plan.thresholds[row.autoTier]} hrs)</option>{row.plan.thresholds.map((threshold, index) => <option value={index} key={threshold}>{threshold} hrs — {money.format(row.plan.rates[index])}/hr</option>)}</select></label><div className="payroll-input-grid"><label>Holiday<input type="number" step=".01" value={row.adjustment.holiday || ""} onChange={(e) => setTech(row.name, { holiday: numberValue(e.target.value) })} /></label><label>Reimbursement (+)<input type="number" step=".01" value={row.adjustment.reimbursement || ""} onChange={(e) => setTech(row.name, { reimbursement: numberValue(e.target.value) })} /></label><label>Other (+/−)<input type="number" step=".01" value={row.adjustment.other || ""} onChange={(e) => setTech(row.name, { other: numberValue(e.target.value) })} /></label></div><label>Notes<input value={row.adjustment.notes} onChange={(e) => setTech(row.name, { notes: e.target.value })} /></label></article>)}</div>
-    <h3 className="payroll-section-title">Service Writers</h3><article className="payroll-wide-card"><div className="payroll-card-title"><div><strong>Kody Whobrey + Andrea Wilson</strong><span>Live Posted sales: {money.format(combinedPosted)} · 8% pool</span></div><b>{money.format(kodyTotal + andreaTotal)}</b></div><div className="payroll-input-grid four"><label>Misc sales deduction<input type="number" step=".01" value={inputs.writers.miscDeduction || ""} onChange={(e) => setInputs({ ...inputs, writers: { ...inputs.writers, miscDeduction: numberValue(e.target.value) } })} /></label><label>Andrea hourly pay this week<input type="number" step=".01" value={inputs.writers.andrea.baseSalary || ""} onChange={(e) => setInputs({ ...inputs, writers: { ...inputs.writers, andrea: { ...inputs.writers.andrea, baseSalary: numberValue(e.target.value) } } })} /></label></div><div className="payroll-result-row"><span>Kody Posted <b>{money.format(kodyPosted)}</b></span><span>Andrea Posted <b>{money.format(andreaPosted)}</b></span><span>8% pool <b>{money.format(commissionPool)}</b></span><span>Pool after base pay <b>{money.format(remainingPool)}</b></span><span>Kody commission (70%) <b>{money.format(kodyCommission)}</b></span><span>Kody total <b>{money.format(kodyTotal)}</b></span><span>Andrea hourly pay <b>{money.format(andreaTotal)}</b></span><span>Andrea future commission (30%) <b>{money.format(andreaCommissionPlaceholder)}</b></span></div><div className="payroll-warning">The remaining pool cannot go below $0. Andrea's 30% is a future placeholder and is not included in payroll yet.</div></article>
-    <h3 className="payroll-section-title">Service Manager</h3><article className="payroll-wide-card"><div className="payroll-card-title"><div><strong>{inputs.manager.name || "Service Manager"}</strong><span>Profit sales minus sublet</span></div><b>{money.format(managerTotal)}</b></div><div className="payroll-input-grid four"><label>Name<input value={inputs.manager.name} onChange={(e) => setInputs({ ...inputs, manager: { ...inputs.manager, name: e.target.value } })} /></label><label>Profit sales<input type="number" step=".01" value={inputs.manager.profitSales || ""} onChange={(e) => setInputs({ ...inputs, manager: { ...inputs.manager, profitSales: numberValue(e.target.value) } })} /></label><label>Sublet<input type="number" step=".01" value={inputs.manager.sublet || ""} onChange={(e) => setInputs({ ...inputs, manager: { ...inputs.manager, sublet: numberValue(e.target.value) } })} /></label></div><div className="payroll-result-row"><span>Commission base <b>{money.format(managerProfit)}</b></span><span>Bracket <b>{(managerRate * 100).toFixed(1)}%</b></span><span>Commission <b>{money.format(managerTotal)}</b></span></div><div className="payroll-warning">Manager commission starts at 0.5% at $18,000 and tops out at 3% at $40,000.</div></article>
-    <h3 className="payroll-section-title">Towing</h3><div className="payroll-tech-grid">{towingRows.map((row) => <article className="payroll-tech" key={row.name}><div className="payroll-card-title"><strong>{row.name}</strong><b>{money.format(row.total)}</b></div><div className="payroll-input-grid"><label>Job total<input type="number" step=".01" value={row.jobTotal || ""} onChange={(e) => setInputs({ ...inputs, towing: { ...inputs.towing, [row.name]: { ...inputs.towing[row.name], jobTotal: numberValue(e.target.value) } } })} /></label><label>Night bonus<input type="number" step=".01" value={row.nightBonus || ""} onChange={(e) => setInputs({ ...inputs, towing: { ...inputs.towing, [row.name]: { ...inputs.towing[row.name], nightBonus: numberValue(e.target.value) } } })} /></label><label>Weekday bonus<input type="number" step=".01" value={row.weekdayBonus || ""} onChange={(e) => setInputs({ ...inputs, towing: { ...inputs.towing, [row.name]: { ...inputs.towing[row.name], weekdayBonus: numberValue(e.target.value) } } })} /></label></div></article>)}</div>
+    <div className="page-heading no-print">
+      <div>
+        <p className="panel-kicker">PAYROLL · MANAGER LOGIN</p>
+        <h2>Weekly payroll</h2>
+        <p>Wednesday–Tuesday unless you change the week start. Signed-in dashboard user only. Technicians on the shop PIN cannot open this page.</p>
+      </div>
+      <div className="payroll-heading-actions">
+        <div className="lead-tabs">
+          {(["week", "inbox", "report", "settings"] as const).map((item) => <button key={item} className={tab === item ? "active" : ""} onClick={() => setTab(item)}>{item === "week" ? "This week" : item === "inbox" ? "Requests" : item === "report" ? "History" : "Settings"}</button>)}
+        </div>
+      </div>
+    </div>
+    {error && <div className="login-error">{error}</div>}
+    {tab === "week" && payroll && <WeekView range={range} due={bundle?.due || ""} payroll={payroll} week={week} locked={locked} notes={bundle?.sources.notes || []} gross={bundle?.sources.shop?.grossProfit ?? null} savedAt={savedAt} settings={settings} onWeekDate={setWeekDate} weekDate={weekDate} onWeek={setWeek} onSave={() => saveWeek(week)} onLock={() => saveWeek({ ...week, locked: true, finalized: true, lockedAt: new Date().toISOString() })} onUnlock={() => saveWeek({ ...week, locked: false, finalized: false, lockedAt: null }, true)} onCsv={downloadCsv} onReload={() => fetch(`/api/payroll/week?week=${range.start}`, { cache: "no-store" }).then((response) => response.json()).then(setBundle)} />}
+    {tab === "inbox" && <Inbox settings={settings} weekStart={range.start} />}
+    {tab === "report" && <Report />}
+    {tab === "settings" && <SettingsForm settings={settings} onChange={setSettings} onSave={() => saveSettings(settings)} />}
   </section>;
+}
+
+function hoursFrom(settings: PayrollSettings, week: WeekState, bundle: Bundle) {
+  const hours: Record<string, { hours: number; source: "tekmetric" | "manual" | "missing" }> = {};
+  for (const plan of settings.technicians) {
+    if (week.hourOverrides[plan.id] != null) hours[plan.id] = { hours: Number(week.hourOverrides[plan.id]) || 0, source: "manual" };
+    else {
+      const live = bundle.sources.technicians.find((tech) => tech.name.toLowerCase() === plan.name.toLowerCase() || plan.aliases.some((alias) => alias.toLowerCase() === tech.name.toLowerCase()));
+      hours[plan.id] = live ? { hours: live.billedHours, source: "tekmetric" } : { hours: 0, source: "missing" };
+    }
+  }
+  return hours;
+}
+
+function salesFrom(settings: PayrollSettings, week: WeekState, bundle: Bundle) {
+  const sales: Record<string, { amount: number; source: "tekmetric" | "manual" | "missing" }> = {};
+  for (const person of settings.writers.people) {
+    if (week.writerSales[person.id] != null) sales[person.id] = { amount: Number(week.writerSales[person.id]) || 0, source: "manual" };
+    else {
+      const live = bundle.sources.writers.find((writer) => writer.name.toLowerCase().includes(person.name.split(" ")[0].toLowerCase()));
+      sales[person.id] = live && live.posted != null ? { amount: live.posted, source: "tekmetric" } : { amount: 0, source: "missing" };
+    }
+  }
+  return sales;
+}
+
+function WeekView(props: {
+  range: { start: string; end: string }; due: string; payroll: ReturnType<typeof calculateWeek>; week: WeekState; locked: boolean;
+  notes: string[]; gross: number | null; savedAt: string; settings: PayrollSettings; weekDate: string;
+  onWeekDate: (value: string) => void; onWeek: (week: WeekState) => void; onSave: () => void; onLock: () => void; onUnlock: () => void; onCsv: () => void; onReload: () => void;
+}) {
+  const { payroll, week, settings } = props;
+  function patch(next: WeekState) { props.onWeek(next); }
+  return <>
+    <div className="payroll-save-line no-print">
+      <strong>{props.range.start} – {props.range.end}</strong>
+      <span>Sheets due {props.due} ({DAY[settings.sheetDueDay]}). {props.savedAt ? `Saved ${new Date(props.savedAt).toLocaleString()}` : "Not saved yet"}</span>
+    </div>
+    <div className="payroll-heading-actions no-print" style={{ marginBottom: 12 }}>
+      <label>Week <input type="date" value={props.weekDate} onChange={(event) => props.onWeekDate(event.target.value)} /></label>
+      <button type="button" onClick={props.onSave} disabled={props.locked}>Save week</button>
+      <button type="button" onClick={props.onCsv}>Export CSV</button>
+      <button type="button" onClick={() => window.print()}>Print / PDF</button>
+      {props.locked ? <button type="button" onClick={props.onUnlock}>Unlock week</button> : <button type="button" onClick={props.onLock}>Lock week</button>}
+    </div>
+    {props.locked && <div className="payroll-warning">This week is locked. Unlock it before changing numbers. Cfo can still write if the call passes unlock: true.</div>}
+    <div className="payroll-total"><small>Payroll total</small><strong>{money.format(payroll.totalPay)}</strong><span>Technicians include guaranteed base. Writer line is the commission pool. Tow pay is commission plus stipends.</span></div>
+    {payroll.checks.length > 0 && <div className="payroll-warning">{payroll.checks.map((check) => <div key={`${check.code}-${check.employee}-${check.message}`}>{check.message}</div>)}</div>}
+    <h3 className="payroll-section-title">Technicians</h3>
+    <div className="payroll-tech-grid">{payroll.techs.map((tech) => <article className="payroll-tech" key={tech.id}>
+      <div className="payroll-card-title"><div><strong>{tech.name}</strong><span>{tech.hoursSource === "tekmetric" ? "Tekmetric billed hours" : tech.hoursSource === "manual" ? "Manual hours" : "Hours not in Tekmetric"}</span></div><b>{money.format(tech.totalPay)}</b></div>
+      {tech.paidAboveEarned && <div className="payroll-warning">Paid above earned tier. Difference {money.format(tech.aboveEarnedDollars)}.</div>}
+      <div className="payroll-metrics">
+        <span><small>Hours</small><strong>{tech.billedHours.toFixed(2)}</strong></span>
+        <span><small>Earned tier</small><strong>{tech.earnedTierHours} @ {money.format(tech.earnedRate)}</strong></span>
+        <span><small>Rate used</small><strong>{money.format(tech.rate)}</strong></span>
+        <span><small>Production</small><strong>{money.format(tech.production)}</strong></span>
+        <span><small>{tech.guaranteedBase ? "Guaranteed base" : "Base"}</small><strong>{money.format(tech.base)}</strong></span>
+        <span><small>Bonus</small><strong>{money.format(tech.bonus)}</strong></span>
+        <span><small>PTO</small><strong>{tech.ptoHours}h × {money.format(tech.ptoRate)}</strong></span>
+      </div>
+      <div className="payroll-input-grid">
+        <label>Manual hours<input disabled={props.locked} type="number" step="0.01" value={week.hourOverrides[tech.id] ?? ""} placeholder="Tekmetric" onChange={(event) => { const hourOverrides = { ...week.hourOverrides }; if (event.target.value === "") delete hourOverrides[tech.id]; else hourOverrides[tech.id] = Number(event.target.value); patch({ ...week, hourOverrides }); }} /></label>
+        <label>Tier override (hours)<input disabled={props.locked} type="number" value={tierNote(week, tech.id).hours} placeholder={String(tech.earnedTierHours)} onChange={(event) => setTier(patch, week, tech.id, event.target.value, tierNote(week, tech.id).note)} /></label>
+        <label>Override note<input disabled={props.locked} value={tierNote(week, tech.id).note} onChange={(event) => setTier(patch, week, tech.id, String(tierNote(week, tech.id).hours), event.target.value)} /></label>
+        <label>PTO / holiday hours<input disabled={props.locked} type="number" step="0.01" value={ptoHours(week, tech.id) || ""} onChange={(event) => setAdjustment(patch, week, tech.id, "pto", { hours: Number(event.target.value) || 0 })} /></label>
+        <label>Cash advance<input disabled={props.locked} type="number" step="0.01" value={sumKind(week, tech.id, "cash_advance") || ""} onChange={(event) => setAdjustment(patch, week, tech.id, "cash_advance", { amount: Number(event.target.value) || 0 })} /></label>
+        <label>Reimbursement<input disabled={props.locked} type="number" step="0.01" value={sumKind(week, tech.id, "reimbursement") || ""} onChange={(event) => setAdjustment(patch, week, tech.id, "reimbursement", { amount: Number(event.target.value) || 0 })} /></label>
+        <label>Extra pay<input disabled={props.locked} type="number" step="0.01" value={sumKind(week, tech.id, "bonus") || ""} onChange={(event) => setAdjustment(patch, week, tech.id, "bonus", { amount: Number(event.target.value) || 0 })} /></label>
+      </div>
+    </article>)}</div>
+    <h3 className="payroll-section-title">Service writers</h3>
+    <article className="payroll-wide-card">
+      <div className="payroll-card-title"><div><strong>Posted sales × {settings.writers.commissionPercent}% − base salaries</strong><span>Splits {settings.writers.people.map((person) => `${person.splitPercent}%`).join(" / ")}</span></div><b>{money.format(payroll.writers.pool)}</b></div>
+      <div className="payroll-result-row">{payroll.writers.people.map((person) => <span key={person.id}>{person.name} {person.salesSource} <b>{money.format(person.sales)}</b> share <b>{money.format(person.share)}</b></span>)}</div>
+      <div className="payroll-input-grid">
+        {settings.writers.people.map((person) => <label key={person.id}>{person.name} sales override<input disabled={props.locked} type="number" step="0.01" value={week.writerSales[person.id] ?? ""} placeholder="Tekmetric Posted" onChange={(event) => { const writerSales = { ...week.writerSales }; if (event.target.value === "") delete writerSales[person.id]; else writerSales[person.id] = Number(event.target.value); patch({ ...week, writerSales }); }} /></label>)}
+      </div>
+    </article>
+    <h3 className="payroll-section-title">Service manager</h3>
+    <article className="payroll-wide-card">
+      <div className="payroll-card-title"><div><strong>{payroll.manager.name}</strong><span>Profit sales − parts/other − sublet. End of Day gross profit {props.gross == null ? "is not in this week's snapshot" : money.format(props.gross)} and is not the Profit Details number.</span></div><b>{money.format(payroll.manager.pay)}</b></div>
+      <div className="payroll-input-grid">
+        <label>Profit sales<input disabled={props.locked} type="number" step="0.01" value={week.manager.profitSales ?? ""} onChange={(event) => patch({ ...week, manager: { ...week.manager, profitSales: event.target.value === "" ? null : Number(event.target.value) } })} /></label>
+        <label>Parts / other<input disabled={props.locked} type="number" step="0.01" value={week.manager.partsOther ?? ""} onChange={(event) => patch({ ...week, manager: { ...week.manager, partsOther: event.target.value === "" ? null : Number(event.target.value) } })} /></label>
+        <label>Sublet<input disabled={props.locked} type="number" step="0.01" value={week.manager.sublet ?? ""} onChange={(event) => patch({ ...week, manager: { ...week.manager, sublet: event.target.value === "" ? null : Number(event.target.value) } })} /></label>
+      </div>
+      <div className="payroll-result-row"><span>Profit <b>{money.format(payroll.manager.profit)}</b></span><span>Bracket <b>{(payroll.manager.bracketRate * 100).toFixed(2)}%</b></span></div>
+    </article>
+    <h3 className="payroll-section-title">Tow drivers</h3>
+    <p className="payroll-warning">Commission uses the driver percent of the call after storage, fuel surcharge, taxes, and admin fee. Business hours are {formatClock(settings.businessHours.startMinute)}–{formatClock(settings.businessHours.endMinute)} Central, Monday–Friday. Calls in those hours are shown and earn nothing. Shop holidays count as on-call{settings.holidayCountsAsOnCall ? "" : " only if you turn that setting on"}.</p>
+    {payroll.drivers.map((driver) => <article className="payroll-wide-card" key={driver.id}>
+      <div className="payroll-card-title"><div><strong>{driver.name}</strong><span>{(driver.percent * 100).toFixed(0)}% of the commission base. No-call night default {money.format(settings.drivers.find((item) => item.id === driver.id)?.noCallNightAmount || 0)}.</span></div><b>{money.format(driver.pay)}</b></div>
+      <div className="payroll-result-row">{driver.calls.map((call) => <span key={call.id}>{call.entryDate} {call.minute == null ? "" : formatClock(call.minute)} {call.description || call.kind} <b>{money.format(call.pay)}</b> {call.onCall ? call.classReason : "business hours"}</span>)}</div>
+      {!props.locked && <TowForm driverId={driver.id} week={props.range.start} onAdded={props.onReload} />}
+    </article>)}
+    <div className="payroll-warning">{props.notes.map((note) => <div key={note}>{note}</div>)}</div>
+  </>;
+}
+
+function tierNote(week: WeekState, id: string) {
+  const item = [...week.adjustments].reverse().find((adjustment) => adjustment.employeeId === id && adjustment.kind === "tier_override");
+  return { hours: item?.tierHours ?? "", note: item?.reason ?? "" };
+}
+
+function setTier(patch: (week: WeekState) => void, week: WeekState, id: string, hours: string, note: string) {
+  const rest = week.adjustments.filter((item) => !(item.employeeId === id && item.kind === "tier_override"));
+  if (hours === "") { patch({ ...week, adjustments: rest }); return; }
+  patch({ ...week, adjustments: [...rest, { id: `tier-${id}`, employeeId: id, kind: "tier_override", amount: 0, hours: 0, tierHours: Number(hours), reason: note }] });
+}
+
+function ptoHours(week: WeekState, id: string) {
+  return week.adjustments.filter((item) => item.employeeId === id && item.kind === "pto").reduce((sum, item) => sum + item.hours, 0);
+}
+
+function sumKind(week: WeekState, id: string, kind: "cash_advance" | "reimbursement" | "bonus") {
+  return week.adjustments.filter((item) => item.employeeId === id && item.kind === kind).reduce((sum, item) => sum + item.amount, 0);
+}
+
+function setAdjustment(patch: (week: WeekState) => void, week: WeekState, id: string, kind: "pto" | "cash_advance" | "reimbursement" | "bonus", value: { hours?: number; amount?: number }) {
+  const rest = week.adjustments.filter((item) => !(item.employeeId === id && item.kind === kind));
+  patch({ ...week, adjustments: [...rest, { id: `${kind}-${id}`, employeeId: id, kind, amount: value.amount ?? 0, hours: value.hours ?? 0, tierHours: null, reason: "" }] });
+}
+
+function TowForm({ driverId, week, onAdded }: { driverId: string; week: string; onAdded: () => void }) {
+  const [date, setDate] = useState(week);
+  const [time, setTime] = useState("19:00");
+  const [description, setDescription] = useState("");
+  const [total, setTotal] = useState("");
+  const [storage, setStorage] = useState("");
+  const [fuel, setFuel] = useState("");
+  const [tax, setTax] = useState("");
+  const [admin, setAdmin] = useState("");
+  const [direct, setDirect] = useState("");
+  const [kind, setKind] = useState("call");
+  const [message, setMessage] = useState("");
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const response = await fetch("/api/payroll/tows", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        week, driver: driverId, batchId: `ui-${crypto.randomUUID()}`,
+        entries: [kind === "call" ? { date, time, description, ticketTotal: Number(total) || 0, excluded: { storage: Number(storage) || 0, fuel: Number(fuel) || 0, tax: Number(tax) || 0, admin: Number(admin) || 0 }, ...(direct === "" ? {} : { commission: Number(direct) }) } : { kind: "no_call_night", date, description }],
+      }),
+    });
+    const data = await response.json();
+    if (!response.ok) { setMessage(data.error || "Could not add the call"); return; }
+    setMessage("Added");
+    onAdded();
+  }
+  return <form onSubmit={submit} className="payroll-input-grid no-print">
+    <label>Type<select value={kind} onChange={(event) => setKind(event.target.value)}><option value="call">Call</option><option value="no_call_night">No-call night</option></select></label>
+    <label>Date<input type="date" value={date} onChange={(event) => setDate(event.target.value)} required /></label>
+    {kind === "call" && <label>Time<input value={time} onChange={(event) => setTime(event.target.value)} placeholder="19:30" required /></label>}
+    <label>Description<input value={description} onChange={(event) => setDescription(event.target.value)} /></label>
+    {kind === "call" && <>
+      <label>Call total<input type="number" step="0.01" value={total} onChange={(event) => setTotal(event.target.value)} /></label>
+      <label>Storage<input type="number" step="0.01" value={storage} onChange={(event) => setStorage(event.target.value)} /></label>
+      <label>Fuel surcharge<input type="number" step="0.01" value={fuel} onChange={(event) => setFuel(event.target.value)} /></label>
+      <label>Taxes<input type="number" step="0.01" value={tax} onChange={(event) => setTax(event.target.value)} /></label>
+      <label>Admin fee<input type="number" step="0.01" value={admin} onChange={(event) => setAdmin(event.target.value)} /></label>
+      <label>Direct commission (optional)<input type="number" step="0.01" value={direct} onChange={(event) => setDirect(event.target.value)} placeholder="History or odd case" /></label>
+    </>}
+    <button type="submit">Add entry</button>
+    {message && <span>{message}</span>}
+    {kind === "call" && parseClock(time) == null && <span>Use 24-hour HH:MM</span>}
+  </form>;
+}
+
+function Inbox({ settings, weekStart }: { settings: PayrollSettings; weekStart: string }) {
+  const [requests, setRequests] = useState<Array<Record<string, unknown>>>([]);
+  const [submitter, setSubmitter] = useState("");
+  const [text, setText] = useState("");
+  const [type, setType] = useState("note");
+  const [driver, setDriver] = useState(settings.drivers[0]?.id || "josh");
+  const [employee, setEmployee] = useState("");
+  const [week, setWeek] = useState(weekStart);
+  const [message, setMessage] = useState("");
+  function load() { fetch("/api/payroll/requests?status=all", { cache: "no-store" }).then((response) => response.json()).then((data) => setRequests(data.requests || [])); }
+  useEffect(load, []);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget as HTMLFormElement);
+    form.set("type", type); form.set("submitter", submitter); form.set("text", text); form.set("driver", driver); form.set("employee", employee); form.set("week", week);
+    const response = await fetch("/api/payroll/requests", { method: "POST", body: form });
+    const data = await response.json();
+    if (!response.ok) { setMessage(data.error || "Could not send the request"); return; }
+    setMessage(data.request?.notificationStatus === "failed" ? "Saved. Notification failed." : "Sent to Cfo.");
+    setText("");
+    load();
+  }
+  return <div>
+    <form onSubmit={submit} className="payroll-wide-card no-print">
+      <h3 className="payroll-section-title">Hand work to Cfo</h3>
+      <div className="payroll-input-grid">
+        <label>Your name<input value={submitter} onChange={(event) => setSubmitter(event.target.value)} required /></label>
+        <label>Type<select value={type} onChange={(event) => setType(event.target.value)}><option value="note">Note</option><option value="tow_sheet">Tow sheet photos</option></select></label>
+        <label>Week<input type="date" value={week} onChange={(event) => setWeek(event.target.value)} /></label>
+        <label>Driver<select value={driver} onChange={(event) => setDriver(event.target.value)}>{settings.drivers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label>Employee (optional)<input value={employee} onChange={(event) => setEmployee(event.target.value)} placeholder="stacy" /></label>
+      </div>
+      <label>Request<textarea value={text} onChange={(event) => setText(event.target.value)} rows={3} placeholder="Stacy gets $100 extra this week" /></label>
+      {type === "tow_sheet" && <label>Photos or PDFs<input name="files" type="file" accept="image/*,.pdf,application/pdf" multiple /></label>}
+      <button type="submit">Submit request</button>
+      {message && <div className="payroll-warning">{message}</div>}
+    </form>
+    {requests.map((item) => <article className="payroll-wide-card" key={String(item.id)}>
+      <div className="payroll-card-title"><div><strong>{String(item.type)} · {String(item.status)}</strong><span>{String(item.submitter)} · {String(item.createdAt)}</span></div><b>{String(item.notificationStatus)}</b></div>
+      <p>{String(item.text || "")}</p>
+      {item.notificationStatus === "failed" && <div className="payroll-warning">Notification failed. {String(item.notificationError || "")} <button type="button" onClick={() => fetch(`/api/payroll/requests/${item.id}/notify`, { method: "POST" }).then(load)}>Retry</button></div>}
+      {item.resolutionNote ? <p>Cfo: {String(item.resolutionNote)}</p> : null}
+    </article>)}
+  </div>;
+}
+
+function Report() {
+  const over = overpaymentReport(history.techs);
+  const backtest = towBacktest(history.tows);
+  return <div>
+    <h3 className="payroll-section-title">Paid above the earned tier</h3>
+    <p>Each past week is recomputed at the highest tier the billed hours reached. The sheet often paid a higher tier, especially for Beau. Those bumps are not the rule.</p>
+    {over.map((person) => <article className="payroll-wide-card" key={person.sheet}><div className="payroll-card-title"><strong>{person.name}</strong><b>{money.format(person.total)}</b></div><div className="payroll-result-row">{person.weeks.slice(0, 8).map((week) => <span key={week.week}>{week.week} {week.hours}h paid {money.format(week.paidRate)} earned {money.format(week.earnedRate)} <b>{money.format(week.dollars)}</b></span>)}</div></article>)}
+    <h3 className="payroll-section-title">Tow history back-test</h3>
+    <p>{backtest.conclusion}</p>
+    <p>{backtest.exclusionNote}</p>
+    {backtest.textCells.length > 0 && <div className="payroll-warning">Text in a number field: {backtest.textCells.join("; ")}</div>}
+    {backtest.sumMismatches.length > 0 && <div className="payroll-warning">Sum mismatches: {backtest.sumMismatches.join("; ")}</div>}
+  </div>;
+}
+
+function SettingsForm({ settings, onChange, onSave }: { settings: PayrollSettings; onChange: (settings: PayrollSettings) => void; onSave: () => void }) {
+  function patch(next: Partial<PayrollSettings>) { onChange({ ...settings, ...next }); }
+  return <div className="no-print">
+    <article className="payroll-wide-card">
+      <h3 className="payroll-section-title">Week and business hours</h3>
+      <p>Tier rule is {settings.tierRule}: the highest rung the billed hours reach. The 6-month average is only the PTO rate.</p>
+      <div className="payroll-input-grid">
+        <label>Week starts<select value={settings.weekStartDay} onChange={(event) => patch({ weekStartDay: Number(event.target.value) })}>{DAY.map((name, index) => <option value={index} key={name}>{name}</option>)}</select></label>
+        <label>Sheet due<select value={settings.sheetDueDay} onChange={(event) => patch({ sheetDueDay: Number(event.target.value) })}>{DAY.map((name, index) => <option value={index} key={name}>{name}</option>)}</select></label>
+        <label>Business start<input value={formatClock(settings.businessHours.startMinute)} onChange={(event) => { const minute = parseClock(event.target.value); if (minute != null) patch({ businessHours: { ...settings.businessHours, startMinute: minute } }); }} /></label>
+        <label>Business end<input value={formatClock(settings.businessHours.endMinute)} onChange={(event) => { const minute = parseClock(event.target.value); if (minute != null) patch({ businessHours: { ...settings.businessHours, endMinute: minute } }); }} /></label>
+      </div>
+      <label><input type="checkbox" checked={settings.holidayCountsAsOnCall} onChange={(event) => patch({ holidayCountsAsOnCall: event.target.checked })} /> Shop holidays count as on-call all day</label>
+    </article>
+    <article className="payroll-wide-card">
+      <h3 className="payroll-section-title">Shop holidays</h3>
+      {settings.holidays.map((holiday, index) => <div className="payroll-input-grid" key={`${holiday.date}-${index}`}>
+        <label>Date<input type="date" value={holiday.date} onChange={(event) => patch({ holidays: settings.holidays.map((item, itemIndex) => itemIndex === index ? { ...item, date: event.target.value } : item) })} /></label>
+        <label>Name<input value={holiday.name} onChange={(event) => patch({ holidays: settings.holidays.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item) })} /></label>
+        <button type="button" onClick={() => patch({ holidays: settings.holidays.filter((_, itemIndex) => itemIndex !== index) })}>Remove</button>
+      </div>)}
+      <button type="button" onClick={() => patch({ holidays: [...settings.holidays, { date: centralCalendarDay(), name: "Holiday", note: "" } satisfies Holiday] })}>Add holiday</button>
+    </article>
+    <article className="payroll-wide-card">
+      <h3 className="payroll-section-title">Tow drivers</h3>
+      <p>Excluded from the commission base: {settings.excludedCategories.map((category) => category.name).join(", ")}.</p>
+      {settings.drivers.map((driver, index) => <div className="payroll-input-grid" key={driver.id}>
+        <strong>{driver.name}</strong>
+        <label>Commission %<input type="number" step="0.1" value={driver.commissionPercent * 100} onChange={(event) => patch({ drivers: settings.drivers.map((item, itemIndex) => itemIndex === index ? { ...item, commissionPercent: Number(event.target.value) / 100 } : item) })} /></label>
+        <label>No-call night $<input type="number" step="1" value={driver.noCallNightAmount} onChange={(event) => patch({ drivers: settings.drivers.map((item, itemIndex) => itemIndex === index ? { ...item, noCallNightAmount: Number(event.target.value) } : item) })} /></label>
+      </div>)}
+    </article>
+    <article className="payroll-wide-card">
+      <h3 className="payroll-section-title">Technicians</h3>
+      {settings.technicians.filter((tech) => tech.active).map((tech) => <div key={tech.id}>
+        <div className="payroll-result-row">
+          <span>{tech.name}</span>
+          <label>Guaranteed base<input type="checkbox" checked={tech.guaranteedBase} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, guaranteedBase: event.target.checked } : item) })} /></label>
+          <label>Base kind<select value={tech.baseKind} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, baseKind: event.target.value as typeof tech.baseKind } : item) })}><option value="none">None</option><option value="fixed">Fixed</option><option value="hourly">Hourly</option></select></label>
+          <label>Base $<input type="number" value={tech.baseAmount} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, baseAmount: Number(event.target.value) } : item) })} /></label>
+          <label>Base rate<input type="number" step="0.01" value={tech.baseRate} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, baseRate: Number(event.target.value) } : item) })} /></label>
+          {tech.payStyle === "straight" && <label>Straight rate<input type="number" step="0.01" value={tech.straightRate} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, straightRate: Number(event.target.value) } : item) })} /></label>}
+        </div>
+        <label>Ladder, one rung per line as hours=rate<textarea key={tech.tiers.map((tier) => `${tier.hours}:${tier.rate}`).join("|")} rows={4} defaultValue={tech.tiers.map((tier) => `${tier.hours}=${tier.rate}`).join("\n")} onBlur={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, tiers: event.target.value.split("\n").map((line) => { const [hours, rate] = line.split("="); return { hours: Number(hours), rate: Number(rate) }; }).filter((tier) => Number.isFinite(tier.hours) && Number.isFinite(tier.rate)) } : item) })} /></label>
+      </div>)}
+      <div className="payroll-input-grid">
+        <label>Writer commission %<input type="number" step="0.1" value={settings.writers.commissionPercent} onChange={(event) => patch({ writers: { ...settings.writers, commissionPercent: Number(event.target.value) } })} /></label>
+        <label>Combined base salaries<input type="number" step="0.01" value={settings.writers.baseSalaries} onChange={(event) => patch({ writers: { ...settings.writers, baseSalaries: Number(event.target.value) } })} /></label>
+        {settings.writers.people.map((person, index) => <label key={person.id}>{person.name} split %<input type="number" step="0.1" value={person.splitPercent} onChange={(event) => patch({ writers: { ...settings.writers, people: settings.writers.people.map((item, itemIndex) => itemIndex === index ? { ...item, splitPercent: Number(event.target.value) } : item) } })} /></label>)}
+      </div>
+    </article>
+    <button type="button" onClick={onSave}>Save settings</button>
+  </div>;
 }

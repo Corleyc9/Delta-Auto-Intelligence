@@ -13,7 +13,7 @@ This repository does **not** publish to `deltaintelligence.cc`. Domain cutover i
 - **Object storage:** Cloudflare R2 through logical binding `BUCKET` (lot-walk videos and schedule screenshots). Runtime also accepts a legacy `delta_auto_lot_walks` binding name if an older Worker still uses it.
 - **Shop reader:** Python 3 + Playwright Chromium, persistent visible Chrome profile under `%LOCALAPPDATA%\DeltaAutoReader`
 - **Tekmetric webhooks:** authenticated `POST /api/webhooks/tekmetric` (optional unguessable path token) for Custom Integration live events
-- **Auth:** shared dashboard user `delta`; separate payroll password cookie; reader posts with `x-reader-key`
+- **Auth:** shared dashboard user `delta` (this is the manager login, including payroll); tech PIN sessions stay on `/tech`; Cfo calls payroll with `Authorization: Bearer $PAYROLL_BOT_KEY`; reader posts with `x-reader-key`
 
 Tekmetric shop URLs are shop **4326**. Do not invent new shop IDs, pay tables, or target numbers.
 
@@ -50,8 +50,11 @@ Configure these on the Worker. Never commit values.
 | `DASHBOARD_PASSWORD` | Shared login for user `delta` |
 | `TECH_SCHEDULE_PIN` | Optional override for the shop schedule PIN (username `tech`). Leave unset and set the PIN on the Tech Board instead. Never commit the value. |
 | `DASHBOARD_SESSION_SECRET` | Signs `delta_dashboard_session` (falls back to the dashboard password if unset) |
-| `PAYROLL_PASSWORD` | Second password for the payroll calculator |
-| `PAYROLL_SESSION_SECRET` | Signs `delta_payroll_session` |
+| `PAYROLL_BOT_KEY` | Bearer key for Cfo’s payroll API. `openssl rand -hex 32`, then `npx wrangler secret put PAYROLL_BOT_KEY`. Never commit it. |
+| `PAYROLL_CFO_WEBHOOK_URL` | Where a new payroll request is POSTed. A plain variable is fine. |
+| `PAYROLL_CFO_WEBHOOK_SECRET` | HMAC-SHA256 secret for `X-Payroll-Signature`. Store it as a Worker secret. |
+| `PAYROLL_PASSWORD` | Unused. Payroll used to ask for a second password. That lock is gone. |
+| `PAYROLL_SESSION_SECRET` | Unused. It signed the old `delta_payroll_session` cookie. |
 | `READER_API_KEY` | Windows reader `x-reader-key` |
 | `SITES_MACHINE_TOKEN` | Optional Sites dispatch header; local/Cloudflare deploys can use a placeholder |
 | `AI_ENCRYPTION_KEY` | Encrypts the optional stored OpenAI key for Delta AI |
@@ -350,6 +353,122 @@ A `scanRequestId` that is present but not a positive integer is **400** `scanReq
 
 Reports still go only on that RO's own Bay Scan check-in report concern, through the existing attach queue. This does not create an RO and does not approve, authorize, send, or pay.
 
+## Payroll
+
+Open it from **More → office → Payroll**, or go directly to `/payroll`. Sign in with the dashboard user `delta` and `DASHBOARD_PASSWORD`. That login is the manager access. The shop PIN (`/tech`) cannot open payroll or `/api/payroll`. There is no second payroll password. The old screen asked for `PAYROLL_PASSWORD` and disabled Unlock when that secret was missing, which is why the page could not be opened.
+
+Pay weeks start on Wednesday and end on Tuesday (`America/Chicago`) unless Settings changes the start day. Tow sheets are due Wednesday unless that day is changed. A driver with no entries after the due day shows **sheet not received**.
+
+Settings (rates, tiers, bases, writer splits, manager brackets, tow percents, business hours, holidays) are stored in D1 and edited on the Settings tab. Locking a week saves it as history. Export CSV and Print / PDF are on the week view.
+
+### What comes from Tekmetric
+
+The shop reader already stores these. Payroll reads them for the Wednesday start date. This environment cannot sign into Tekmetric, and the repo does not call a Tekmetric API.
+
+| Figure | Source |
+| --- | --- |
+| Technician billed hours | Technician Hours report, **Billed Time** |
+| Writer sales | Realtime Service Writer, **Posted** column |
+| End of Day gross profit | Shown only as a hint. It is not manager profit. |
+| Profit sales, parts/other, sublet | Not stored. Type them. The sheet’s source is Financial Reports → Profit Details. Profit dollars = profit sales − parts/other (the unlabeled row, when present) − sublet. |
+| Tow calls | Not in Tekmetric. The reader skips the “Towing Josh” writer. Towbook is not connected. Enter calls or send the paper sheet to Cfo. |
+
+### Pay rules
+
+Technicians: production = billed hours × the tier rate. The tier is the highest rung those hours reach. Hours under the first rung use that rung. A manual override above the earned tier is flagged **paid above earned tier** with the dollar difference (hours × rate difference). Stacy ($1,800) and Andrew ($1,100) have a guaranteed base: they still get the base when production is lower, and the bonus is never negative. Cook’s base is hours × $31 and is not guaranteed. Beau’s $728 base is subtracted and is not guaranteed, so the bonus can go negative and is flagged. Mario is straight $20 with no base. PTO and holiday hours are a separate line, paid at the trailing 6-month average rate (sum of up to 26 earned weekly rates ÷ 26 when 26 weeks exist). That average is not used to pick the tier.
+
+The workbook’s “hourly holiday = $55.25 / $32.50 / $28.50” labels are hand-rounded ladder rates. The formula in the sheet is `total / 26` (Williams’ typed total 1398.29 ÷ 26 = 53.780…). Payroll uses that average, not the rounded label.
+
+Writers: (sum of Posted sales) × commission % − base salaries, then the split. Default 8% and 70/30. A split that does not add to 100% is flagged.
+
+Manager brackets match the sheet, including the gap from $18,000 to $19,999.99 where the table has no rate (pay uses 0% and a warning). $40,000 and up is 3%. A typed rate that does not match the bracket is flagged.
+
+Tow commission applies only outside business hours. Default business hours are Monday–Friday, 8:00 AM–5:00 PM Central (both ends count as business hours). Weekends, times before 8:00 or after 5:00, and shop holidays are on-call. Holidays count as on-call for the whole day. That switch defaults **on**. The holiday list is editable and starts with the dates the tech sheets actually paid holiday on (New Year’s Day 2026, Memorial Day, July 3–4, Labor Day) plus Christmas 2025, Christmas 2026, and New Year’s Day 2027.
+
+Each call stores a date and time. The app classifies it, and a manual override can force on-call or business hours. A business-hours call is shown and earns no commission. Commission base = call total − excluded lines. Excluded categories default to storage, fuel surcharge, taxes, and admin fee, and the list is editable. Commission = base × the driver’s percent (Josh 27%, Zoe 30%, both editable). A call can be entered as line items or as a total plus excluded amounts. A commission can also be typed directly for history. A no-call night pays that driver’s stipend (default $50). Other flat add-ons ($25, $100, $150, including weekday) still work.
+
+The tow sheet does not contain ticket totals or those excluded lines. It sums typed dollars. Only about 19% of Josh’s amounts and 18% of Zoe’s are exactly 27% or 30% of a whole- or half-dollar ticket, and there is no percent formula. Historical cells are commissions already computed. The exclusion rule cannot be replayed on them. Josh 12/04 still totals $1,322.02 when those cells are entered as direct commissions plus the $150 weekday add-on.
+
+### Cfo API
+
+Auth header: `Authorization: Bearer $PAYROLL_BOT_KEY`. Missing key: 503. Wrong key: 401. Every write is stored in `payroll_audit` with actor `Cfo bot` or `UI user`, the time, and the source.
+
+Base URL: the origin the dashboard is served from. `wrangler.toml` names the Worker `delta-auto-intelligence` and the custom domain `deltaintelligence.cc`. This repo does not confirm that DNS is pointed here. Use `https://deltaintelligence.cc` only after cutover. Until then, use the Worker host you actually have open.
+
+Store the key as a Cloudflare secret (`npx wrangler secret put PAYROLL_BOT_KEY`). Put the same value in Cfo’s secret store, not in git, chat, or the repo. Rotate it by setting a new secret.
+
+Weeks accept any date inside the week and are stored on the week-start day (Wednesday by default). A locked or finalized week returns 409 unless the body includes `"unlock": true`. That flag allows the one write. It does not unlock the week.
+
+```bash
+curl -s -H "Authorization: Bearer $PAYROLL_BOT_KEY" \
+  https://YOUR_HOST/api/payroll/bot
+```
+
+```bash
+curl -s -H "Authorization: Bearer $PAYROLL_BOT_KEY" \
+  "https://YOUR_HOST/api/payroll/bot/pay?week=2026-12-10&employee=stacy"
+```
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $PAYROLL_BOT_KEY" -H "Content-Type: application/json" \
+  https://YOUR_HOST/api/payroll/bot/adjustments \
+  -d '{"week":"2026-12-10","employee":"stacy","items":[
+    {"id":"bonus-1","kind":"bonus","amount":100,"reason":"extra"},
+    {"kind":"pto","hours":8,"reason":"Monday"},
+    {"kind":"cash_advance","amount":50,"reason":"advance"},
+    {"kind":"tier_override","tierHours":54,"note":"agreed"}
+  ]}'
+```
+
+Sending the same adjustment `id` again updates that line instead of adding a second one.
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $PAYROLL_BOT_KEY" -H "Content-Type: application/json" \
+  https://YOUR_HOST/api/payroll/bot/tows \
+  -d '{"week":"2026-12-10","driver":"josh","batchId":"sheet-2026-12-10","entries":[
+    {"date":"2026-12-04","time":"19:30","description":"Smith","ticketTotal":400,"excluded":{"storage":50,"fuel":15,"tax":10,"admin":8}},
+    {"date":"2026-12-05","time":"11:00","description":"Weekend","lines":[{"category":"tow","amount":200},{"category":"storage","amount":40}]},
+    {"kind":"no_call_night","date":"2026-12-06","description":"No calls"},
+    {"date":"2026-12-04","description":"Historical","commission":337.89}
+  ]}'
+```
+
+`GET /api/payroll/bot/tows?week=2026-12-10&driver=josh` reads that driver’s week back. The same `batchId` replaces that sheet’s entries.
+
+```bash
+curl -s -H "Authorization: Bearer $PAYROLL_BOT_KEY" \
+  https://YOUR_HOST/api/payroll/bot/requests
+curl -s -H "Authorization: Bearer $PAYROLL_BOT_KEY" \
+  https://YOUR_HOST/api/payroll/bot/requests/REQUEST_ID
+curl -s -X PATCH -H "Authorization: Bearer $PAYROLL_BOT_KEY" -H "Content-Type: application/json" \
+  https://YOUR_HOST/api/payroll/bot/requests/REQUEST_ID \
+  -d '{"status":"done","resolutionNote":"Entered Josh'\''s sheet","links":[{"label":"Tows","href":"/api/payroll/bot/tows?week=2026-12-09&driver=josh"}]}'
+```
+
+File URLs in the request look like `https://YOUR_HOST/api/payroll/bot/requests/REQUEST_ID/files/FILE_ID`. Download them with the same bearer header.
+
+### Payroll request webhook
+
+The Requests tab lets Kim (or anyone on the dashboard login) upload tow-sheet photos or PDFs, or type a note. On submit, the app POSTs JSON to `PAYROLL_CFO_WEBHOOK_URL`.
+
+Header: `X-Payroll-Signature: sha256=<hex>` where `<hex>` is HMAC-SHA256 of the raw body using `PAYROLL_CFO_WEBHOOK_SECRET`.
+
+```json
+{
+  "id": "uuid",
+  "type": "tow_sheet",
+  "submitter": "Kim",
+  "text": "",
+  "employeeId": "josh",
+  "week": "2026-12-09",
+  "status": "new",
+  "createdAt": "2026-12-10T20:00:00.000Z",
+  "files": [{ "id": "file-uuid", "name": "josh.jpg", "contentType": "image/jpeg", "bytes": 120000, "url": "https://YOUR_HOST/api/payroll/bot/requests/uuid/files/file-uuid" }]
+}
+```
+
+The POST is tried four times (immediately, then after 0.4s, 1.2s, and 3s). If all fail, the request stays saved and the inbox shows **notification failed** with Retry. If the URL is not set, the status is `not_configured` and the request is still saved.
+
 ## Production cutover for `deltaintelligence.cc` (not done in this repo)
 
 The shop owns `deltaintelligence.cc`. Merging this PR does not change DNS or the live Worker.
@@ -358,7 +477,7 @@ The shop owns `deltaintelligence.cc`. Merging this PR does not change DNS or the
 
 1. Keep the existing D1 database and R2 bucket. Bind them as `DB` and `BUCKET`. Do not drop live tables; `ensureSchema` only adds missing tables/columns.
 2. Set Worker secrets by name (values stay in Cloudflare, never in git):
-   `DASHBOARD_PASSWORD`, `DASHBOARD_SESSION_SECRET`, `TECH_SCHEDULE_PIN`, `PAYROLL_PASSWORD`, `PAYROLL_SESSION_SECRET`, `READER_API_KEY`, `SITES_MACHINE_TOKEN`, `AI_ENCRYPTION_KEY`, `TEKMETRIC_WEBHOOK_PATH_TOKEN`, `TEKMETRIC_WEBHOOK_SECRET`, `BAYSCAN_DEVICE_KEY`.
+   `DASHBOARD_PASSWORD`, `DASHBOARD_SESSION_SECRET`, `TECH_SCHEDULE_PIN`, `PAYROLL_BOT_KEY`, `PAYROLL_CFO_WEBHOOK_URL`, `PAYROLL_CFO_WEBHOOK_SECRET`, `READER_API_KEY`, `SITES_MACHINE_TOKEN`, `AI_ENCRYPTION_KEY`, `TEKMETRIC_WEBHOOK_PATH_TOKEN`, `TEKMETRIC_WEBHOOK_SECRET`, `BAYSCAN_DEVICE_KEY`.
    Example: `npx wrangler secret put DASHBOARD_PASSWORD` (repeat for each name).
 3. Deploy this build to the Worker that already serves `deltaintelligence.cc` (or attach the custom domain after deploy). Confirm the dashboard login still uses user `delta`.
 4. On the shop PC, download the new reader ZIP from the live dashboard. The hash next to Download must match **Reader build**. Run `install-reader.ps1`, then `register-scheduled-task.ps1` as the interactive Windows user.

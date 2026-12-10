@@ -1,0 +1,220 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import { defaultHolidays, defaultSettings } from "../app/payroll/defaults.ts";
+import {
+  calculateWeek,
+  classifyCall,
+  earnedTier,
+  money,
+  parseClock,
+  payTowCall,
+  ptoRateFrom,
+  replaceTowBatch,
+  sheetMissingChecks,
+  writeAllowed,
+} from "../app/payroll/engine.ts";
+import { earnedRatesBefore, overpaymentReport, towBacktest } from "../app/payroll/report.ts";
+import { emptyWeekState } from "../app/payroll/types.ts";
+
+const history = JSON.parse(readFileSync(new URL("../app/payroll/sheet-history.json", import.meta.url), "utf8"));
+const settings = defaultSettings();
+
+function techInput(hours) {
+  return {
+    settings,
+    week: emptyWeekState(),
+    hours: {
+      stacy: { hours: hours.stacy, source: "manual" },
+      andrew: { hours: hours.andrew, source: "manual" },
+      cook: { hours: hours.cook, source: "manual" },
+    },
+    priorRates: { stacy: [], andrew: [], cook: [] },
+    writerSales: {
+      kody: { amount: 14071.19, source: "manual" },
+      andrea: { amount: 27450.3, source: "manual" },
+    },
+    tows: [],
+    today: "2026-12-10",
+  };
+}
+
+test("worked examples from the pay sheet", () => {
+  const payroll = calculateWeek({
+    ...techInput({ stacy: 52.69, andrew: 56.2, cook: 48.8 }),
+    week: {
+      ...emptyWeekState(),
+      manager: { profitSales: 20832.98, partsOther: 0, sublet: 525.12, rateOverride: null },
+    },
+    tows: [
+      ...direct("josh", "2026-12-04", [337.89, 180.74, 180.35, 102.86, 268.04, 102.14]),
+      addon("josh", "2026-12-04", "weekday", 150),
+    ],
+  });
+  const byId = Object.fromEntries(payroll.techs.map((tech) => [tech.id, tech]));
+  assert.equal(byId.stacy.bonus, 1058.43);
+  assert.equal(byId.stacy.production, 2858.43);
+  assert.equal(byId.stacy.rate, 54.25);
+  assert.equal(byId.andrew.bonus, 1408.21);
+  assert.equal(byId.andrew.rate, 44.63);
+  assert.equal(byId.cook.bonus, 353.8);
+  assert.equal(byId.cook.base, 1512.8);
+  assert.equal(payroll.writers.pool, 1441.72);
+  assert.equal(payroll.writers.people.find((person) => person.id === "kody").share, 1009.2);
+  assert.equal(payroll.writers.people.find((person) => person.id === "andrea").share, 432.52);
+  assert.equal(payroll.manager.profit, 20307.86);
+  assert.equal(payroll.manager.pay, 203.08);
+  assert.equal(payroll.drivers.find((driver) => driver.id === "josh").pay, 1322.02);
+});
+
+test("guaranteed base never pays a negative bonus", () => {
+  const payroll = calculateWeek(techInput({ stacy: 10, andrew: 21.86, cook: 18.44 }));
+  const andrew = payroll.techs.find((tech) => tech.id === "andrew");
+  assert.equal(andrew.guaranteedBase, true);
+  assert.equal(andrew.bonus, 0);
+  assert.equal(andrew.totalPay, 1100);
+  const cook = payroll.techs.find((tech) => tech.id === "cook");
+  assert.equal(cook.guaranteedBase, false);
+  assert.ok(cook.bonus <= 0);
+});
+
+test("tier comes from billed hours, and a higher override is flagged", () => {
+  const beau = settings.technicians.find((tech) => tech.id === "beau");
+  assert.deepEqual(earnedTier(beau, 31.8), { hours: 30, rate: 28.5 });
+  const week = emptyWeekState();
+  week.adjustments = [{ id: "t1", employeeId: "beau", kind: "tier_override", amount: 0, hours: 0, tierHours: 32, reason: "sheet bump" }];
+  const payroll = calculateWeek({
+    settings,
+    week,
+    hours: { beau: { hours: 31.8, source: "manual" } },
+    priorRates: {},
+    writerSales: {},
+    tows: [],
+    today: "2026-12-10",
+  });
+  const line = payroll.techs.find((tech) => tech.id === "beau");
+  assert.equal(line.paidAboveEarned, true);
+  assert.equal(line.aboveEarnedDollars, 15.9);
+  assert.equal(line.bonus, 194.2);
+  assert.ok(line.checks.some((check) => check.code === "above_earned"));
+});
+
+test("PTO uses the 6-month average rate and not the tier", () => {
+  const rates = Array.from({ length: 25 }, () => 50);
+  rates.push(1398.29 - 50 * 25);
+  const average = ptoRateFrom(rates, 26);
+  assert.equal(money(average.rate), money(1398.29 / 26));
+  assert.equal(average.complete, true);
+  const week = emptyWeekState();
+  week.adjustments = [{ id: "p", employeeId: "stacy", kind: "pto", amount: 0, hours: 10, tierHours: null, reason: "holiday" }];
+  const payroll = calculateWeek({
+    settings,
+    week,
+    hours: { stacy: { hours: 40, source: "manual" } },
+    priorRates: { stacy: rates },
+    writerSales: {},
+    tows: [],
+    today: "2026-12-10",
+  });
+  const stacy = payroll.techs.find((tech) => tech.id === "stacy");
+  assert.equal(stacy.rate, 48.25);
+  assert.equal(stacy.ptoPay, money(10 * (1398.29 / 26)));
+  assert.notEqual(stacy.ptoRate, 55.25);
+});
+
+test("on-call classification, holiday default, and commission base", () => {
+  const hours = settings.businessHours;
+  const holidays = defaultHolidays();
+  assert.equal(settings.holidayCountsAsOnCall, true);
+  assert.ok(holidays.some((holiday) => holiday.date === "2026-12-25" && holiday.name === "Christmas"));
+  assert.ok(holidays.some((holiday) => holiday.date === "2026-01-01"));
+  assert.equal(classifyCall({ date: "2026-12-04", minute: parseClock("17:00"), hoursClass: "auto", businessHours: hours, holidays, holidayCountsAsOnCall: true }).onCall, false);
+  assert.equal(classifyCall({ date: "2026-12-04", minute: parseClock("17:01"), hoursClass: "auto", businessHours: hours, holidays, holidayCountsAsOnCall: true }).onCall, true);
+  assert.equal(classifyCall({ date: "2026-12-07", minute: parseClock("07:59"), hoursClass: "auto", businessHours: hours, holidays, holidayCountsAsOnCall: true }).onCall, true);
+  assert.equal(classifyCall({ date: "2026-12-07", minute: parseClock("08:00"), hoursClass: "auto", businessHours: hours, holidays, holidayCountsAsOnCall: true }).onCall, false);
+  assert.equal(classifyCall({ date: "2026-12-05", minute: parseClock("10:00"), hoursClass: "auto", businessHours: hours, holidays, holidayCountsAsOnCall: true }).onCall, true);
+  assert.equal(classifyCall({ date: "2026-07-03", minute: parseClock("10:00"), hoursClass: "auto", businessHours: hours, holidays, holidayCountsAsOnCall: true }).reason, "Shop holiday counts as on-call all day");
+
+  const josh = settings.drivers.find((driver) => driver.id === "josh");
+  const night = payTowCall(call({
+    entryDate: "2026-12-04", minute: parseClock("19:30"), ticketTotal: 250,
+    excluded: { storage: 20, fuel: 10, tax: 5, admin: 5 },
+  }), josh, settings);
+  assert.equal(night.base, 210);
+  assert.equal(night.commission, 56.7);
+  assert.equal(night.onCall, true);
+
+  const day = payTowCall(call({ entryDate: "2026-12-07", minute: parseClock("10:00"), ticketTotal: 250, excluded: {} }), josh, settings);
+  assert.equal(day.commission, 0);
+  assert.ok(day.checks.some((check) => check.code === "business_hours"));
+
+  const lines = payTowCall(call({
+    entryDate: "2026-12-05", minute: parseClock("11:00"), ticketTotal: null,
+    lines: [{ category: "tow", amount: 200 }, { category: "storage", amount: 40 }],
+  }), josh, settings);
+  assert.equal(lines.base, 200);
+  assert.equal(lines.commission, 54);
+
+  const quiet = payTowCall({ ...call({}), kind: "no_call_night", entryDate: "2026-12-05", minute: null, addonAmount: 0 }, josh, settings);
+  assert.equal(quiet.pay, 50);
+});
+
+test("history overpayment uses the earned tier and tow entries are already commissions", () => {
+  const report = overpaymentReport(history.techs);
+  const beau = report.find((person) => person.sheet === "B Corley");
+  const week = beau.weeks.find((row) => row.week === "2026-12-10");
+  assert.equal(week.dollars, 15.9);
+  assert.ok(beau.total > week.dollars);
+  const backtest = towBacktest(history.tows);
+  const josh = backtest.drivers.find((driver) => driver.driver === "JOSH");
+  const zoe = backtest.drivers.find((driver) => driver.driver === "ZOE");
+  assert.ok(josh.hitRate < 0.25);
+  assert.ok(zoe.hitRate < 0.25);
+  assert.match(backtest.conclusion, /commission entered directly/);
+  assert.match(backtest.exclusionNote, /cannot be replayed/);
+  assert.ok(backtest.textCells.some((line) => line.includes("L")));
+});
+
+test("sheet due day warns only once the due date has arrived", () => {
+  const present = new Set(["josh"]);
+  const early = sheetMissingChecks({ settings, weekStart: "2026-12-16", today: "2026-12-10", driversWithEntries: present });
+  assert.equal(early.length, 0);
+  const due = sheetMissingChecks({ settings, weekStart: "2026-12-09", today: "2026-12-10", driversWithEntries: present });
+  assert.equal(due.length, 1);
+  assert.equal(due[0].employee, "Zoe");
+});
+
+test("locked weeks and tow batches", () => {
+  assert.match(writeAllowed({ locked: true, finalized: false }, false), /locked/);
+  assert.equal(writeAllowed({ locked: true, finalized: true }, true), null);
+  const first = [call({ id: "a", batchId: "sheet-1", description: "one", commissionOverride: 10 })];
+  const second = replaceTowBatch(first, "sheet-1", "josh", [call({ id: "b", batchId: "sheet-1", description: "two", commissionOverride: 12 })]);
+  assert.equal(second.length, 1);
+  assert.equal(second[0].description, "two");
+});
+
+test("prior PTO rates are earned tiers from earlier sheet weeks", () => {
+  const rates = earnedRatesBefore(history.techs, "Williams", "2026-07-09", 26);
+  assert.ok(rates.length > 0);
+  assert.ok(rates.every((rate) => rate >= 45 && rate <= 58.25));
+});
+
+function call(overrides) {
+  return {
+    id: "c", weekStart: "2026-12-09", driverId: "josh", batchId: "t", kind: "call",
+    entryDate: "2026-12-04", minute: 19 * 60, description: "Smith", ticketTotal: 0,
+    excluded: {}, lines: [], commissionOverride: null, hoursClass: "auto", addonKind: "", addonAmount: 0, note: "",
+    ...overrides,
+  };
+}
+
+function direct(driverId, date, amounts) {
+  return amounts.map((amount, index) => call({
+    id: `${driverId}-${index}`, driverId, entryDate: date, minute: null,
+    description: `sheet ${index + 1}`, ticketTotal: null, commissionOverride: amount,
+  }));
+}
+
+function addon(driverId, date, addonKind, addonAmount) {
+  return call({ id: `${driverId}-addon`, driverId, kind: "addon", entryDate: date, minute: null, addonKind, addonAmount, commissionOverride: null });
+}
