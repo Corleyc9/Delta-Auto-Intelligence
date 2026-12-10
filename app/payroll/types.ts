@@ -17,8 +17,14 @@ export type TechPlan = {
   baseKind: "none" | "fixed" | "hourly";
   baseAmount: number;
   baseRate: number;
-  /** QuickBooks split. Billed-hours line = tier total − this rate × billed hours. */
+  /**
+   * QuickBooks billed-hours line.
+   * hourly: tier total − baseHourlyRate × billed hours. A rate of 0 means the rate is not set.
+   * weekly: tier total − qbWeeklyBase, and the line is never below $0.
+   */
+  qbBaseStyle: "hourly" | "weekly";
   baseHourlyRate: number;
+  qbWeeklyBase: number;
   /**
    * When true, the tech is paid at least the base. The bonus is only production above the base
    * and is never negative. Stacy and Andrew use this. Everyone else follows the sheet:
@@ -191,7 +197,8 @@ export type PayrollCheck = {
     | "direct_commission"
     | "unknown_category"
     | "invoice_detail"
-    | "profit_fallback";
+    | "profit_fallback"
+    | "qb_base";
   severity: "warning" | "error";
   message: string;
   employee?: string;

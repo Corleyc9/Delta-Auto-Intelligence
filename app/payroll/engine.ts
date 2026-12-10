@@ -385,10 +385,11 @@ export type TechPayLine = {
   extraPay: number;
   net: number;
   totalPay: number;
-  /** Tier total minus base hourly rate × billed hours. This is the QuickBooks billed-hours line. */
+  /** Tier total minus the QuickBooks base. Null when the hourly rate has not been set. */
+  qbBaseStyle: "hourly" | "weekly";
   baseHourlyRate: number;
   qbBasePay: number;
-  qbBilledHoursLine: number;
+  qbBilledHoursLine: number | null;
   checks: PayrollCheck[];
 };
 
@@ -456,8 +457,15 @@ export function calculateWeek(input: {
       lineChecks.push({ code: "above_earned", severity: "warning", employee: plan.name, message: `${plan.name} is paid above the earned tier (${selected.rate} vs ${earned.rate}): ${above} more.` });
     }
     const production = money(billedHours * selected.rate);
-    const qbBasePay = money(billedHours * (plan.baseHourlyRate || 0));
-    const qbBilledHoursLine = money(production - qbBasePay);
+    const qbBaseStyle = plan.qbBaseStyle === "weekly" ? "weekly" : "hourly";
+    const hourlyRate = plan.baseHourlyRate || 0;
+    const weeklyBase = plan.qbWeeklyBase || 0;
+    const qbBaseMissing = qbBaseStyle === "hourly" && hourlyRate <= 0;
+    const qbBasePay = qbBaseMissing ? 0 : qbBaseStyle === "weekly" ? money(weeklyBase) : money(billedHours * hourlyRate);
+    const qbBilledHoursLine = qbBaseMissing ? null : money(Math.max(0, production - qbBasePay));
+    if (qbBaseMissing) {
+      lineChecks.push({ code: "qb_base", severity: "warning", employee: plan.name, message: `${plan.name}: QB base rate not set.` });
+    }
     const base = plan.baseKind === "fixed" ? money(plan.baseAmount) : plan.baseKind === "hourly" ? money(baseHours * plan.baseRate) : 0;
     const rawBonus = money(production - base);
     const bonus = plan.guaranteedBase ? money(Math.max(0, rawBonus)) : rawBonus;
@@ -489,7 +497,7 @@ export function calculateWeek(input: {
       guaranteedBase: plan.guaranteedBase, bonus, ptoHours: pieces.ptoHours,
       ptoRate: rateForPto, ptoWeeks: pto.used, ptoComplete: pto.complete, ptoPay,
       cashAdvance: pieces.cashAdvance, reimbursement: pieces.reimbursement, extraPay: pieces.extraPay,
-      net, totalPay, baseHourlyRate: plan.baseHourlyRate || 0, qbBasePay, qbBilledHoursLine, checks: lineChecks,
+      net, totalPay, qbBaseStyle, baseHourlyRate: hourlyRate, qbBasePay, qbBilledHoursLine, checks: lineChecks,
     };
   });
 

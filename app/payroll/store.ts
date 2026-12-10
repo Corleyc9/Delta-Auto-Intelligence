@@ -49,7 +49,19 @@ export function mergeSettings(stored: Partial<PayrollSettings> | null | undefine
         : base.writers.people,
     },
     manager: { ...base.manager, ...(stored.manager ?? {}), brackets: bracketsFrom(stored.manager?.brackets) },
-    technicians: stored.technicians?.length ? stored.technicians.map((tech) => ({ baseHourlyRate: 0, ...tech })) : base.technicians,
+    technicians: stored.technicians?.length ? stored.technicians.map((tech) => {
+      const fallback = base.technicians.find((item) => item.id === tech.id);
+      return {
+        qbBaseStyle: "hourly" as const,
+        baseHourlyRate: 0,
+        qbWeeklyBase: 0,
+        ...(fallback ?? {}),
+        ...tech,
+        qbBaseStyle: tech.qbBaseStyle || fallback?.qbBaseStyle || "hourly",
+        baseHourlyRate: tech.baseHourlyRate ?? fallback?.baseHourlyRate ?? 0,
+        qbWeeklyBase: tech.qbWeeklyBase ?? fallback?.qbWeeklyBase ?? 0,
+      };
+    }) : base.technicians,
     drivers: stored.drivers?.length ? stored.drivers : base.drivers,
     holidays: stored.holidays?.length ? stored.holidays : base.holidays,
     excludedCategories: stored.excludedCategories?.length ? stored.excludedCategories : base.excludedCategories,

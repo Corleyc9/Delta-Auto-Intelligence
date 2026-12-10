@@ -298,7 +298,9 @@ test("QuickBooks billed-hours line is tier total minus the base hourly rate", ()
     baseKind: "none",
     baseAmount: 0,
     baseRate: 0,
+    qbBaseStyle: "hourly",
     baseHourlyRate: 24,
+    qbWeeklyBase: 0,
     guaranteedBase: false,
   };
   const payroll = calculateWeek({
@@ -315,6 +317,20 @@ test("QuickBooks billed-hours line is tier total minus the base hourly rate", ()
   assert.equal(tech.qbBasePay, 1080);
   assert.equal(tech.qbBilledHoursLine, 213.75);
   assert.equal(tech.rate, 28.75);
+  const week = calculateWeek(techInput({ stacy: 10, andrew: 56.2, cook: 40 })).techs;
+  const stacyLine = week.find((person) => person.id === "stacy");
+  const andrewLine = week.find((person) => person.id === "andrew");
+  const cookLine = week.find((person) => person.id === "cook");
+  assert.equal(stacyLine.qbBaseStyle, "weekly");
+  assert.equal(stacyLine.qbBasePay, 1800);
+  assert.equal(stacyLine.production, 450);
+  assert.equal(stacyLine.qbBilledHoursLine, 0);
+  assert.equal(andrewLine.qbBaseStyle, "weekly");
+  assert.equal(andrewLine.qbBasePay, 1100);
+  assert.equal(andrewLine.qbBilledHoursLine, money(andrewLine.production - 1100));
+  assert.ok(andrewLine.qbBilledHoursLine > 0);
+  assert.equal(cookLine.qbBilledHoursLine, null);
+  assert.ok(cookLine.checks.some((check) => check.message.includes("QB base rate not set")));
 });
 
 test("writer leftover is split by tenure and a negative leftover pays zero", () => {

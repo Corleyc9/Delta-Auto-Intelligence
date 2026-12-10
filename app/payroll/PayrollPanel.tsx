@@ -199,7 +199,7 @@ function WeekView(props: {
         <span><small>Production</small><strong>{money.format(tech.production)}</strong></span>
         <span><small>{tech.guaranteedBase ? "Guaranteed base" : "Base"}</small><strong>{money.format(tech.base)}</strong></span>
         <span><small>Bonus</small><strong>{money.format(tech.bonus)}</strong></span>
-        <span><small>QB billed hours</small><strong>{money.format(tech.qbBilledHoursLine)}</strong></span>
+        <span><small>QB billed hours</small><strong>{tech.qbBilledHoursLine == null ? "QB base rate not set" : money.format(tech.qbBilledHoursLine)}</strong></span>
         <span><small>PTO</small><strong>{tech.ptoHours}h × {money.format(tech.ptoRate)}</strong></span>
       </div>
       <div className="payroll-input-grid">
@@ -466,7 +466,10 @@ function SettingsForm({ settings, onChange, onSave }: { settings: PayrollSetting
           <label>Base kind<select value={tech.baseKind} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, baseKind: event.target.value as typeof tech.baseKind } : item) })}><option value="none">None</option><option value="fixed">Fixed</option><option value="hourly">Hourly</option></select></label>
           <label>Base $<input type="number" value={tech.baseAmount} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, baseAmount: Number(event.target.value) } : item) })} /></label>
           <label>Base rate<input type="number" step="0.01" value={tech.baseRate} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, baseRate: Number(event.target.value) } : item) })} /></label>
-          <label>QB base hourly<input type="number" step="0.01" value={tech.baseHourlyRate} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, baseHourlyRate: Number(event.target.value) } : item) })} /></label>
+          <label>QB base<select value={tech.qbBaseStyle} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, qbBaseStyle: event.target.value === "weekly" ? "weekly" : "hourly" } : item) })}><option value="hourly">Hourly</option><option value="weekly">Weekly salary</option></select></label>
+          {tech.qbBaseStyle === "weekly"
+            ? <label>QB weekly base<input type="number" step="0.01" value={tech.qbWeeklyBase} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, qbWeeklyBase: Number(event.target.value) } : item) })} /></label>
+            : <label>QB base hourly<input type="number" step="0.01" value={tech.baseHourlyRate} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, baseHourlyRate: Number(event.target.value) } : item) })} /></label>}
           {tech.payStyle === "straight" && <label>Straight rate<input type="number" step="0.01" value={tech.straightRate} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, straightRate: Number(event.target.value) } : item) })} /></label>}
         </div>
         <label>Ladder, one rung per line as hours=rate<textarea key={tech.tiers.map((tier) => `${tier.hours}:${tier.rate}`).join("|")} rows={4} defaultValue={tech.tiers.map((tier) => `${tier.hours}=${tier.rate}`).join("\n")} onBlur={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, tiers: event.target.value.split("\n").map((line) => { const [hours, rate] = line.split("="); return { hours: Number(hours), rate: Number(rate) }; }).filter((tier) => Number.isFinite(tier.hours) && Number.isFinite(tier.rate)) } : item) })} /></label>
