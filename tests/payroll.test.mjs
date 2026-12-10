@@ -357,6 +357,7 @@ test("QuickBooks billed-hours line is tier total minus the base hourly rate", ()
   assert.equal(beauShort.qbBasePay, 728);
   assert.equal(beauShort.qbBilledHoursLine, -168);
   assert.ok(beauShort.checks.some((check) => check.code === "qb_line"));
+  assert.equal(beauShort.checks.some((check) => check.code === "negative_pay"), false);
   assert.equal(mario.salaryPay, 650);
   assert.equal(mario.production, 200);
   assert.equal(mario.qbBilledHoursLine, 200);
@@ -374,6 +375,50 @@ test("QuickBooks billed-hours line is tier total minus the base hourly rate", ()
   }).techs.find((person) => person.id === "corley");
   assert.equal(busyCorley.totalPay, 2405);
   assert.equal(short.some((person) => person.checks.some((check) => check.message.includes("QB base rate not set"))), false);
+  const deducted = calculateWeek({
+    settings,
+    week: { ...emptyWeekState(), adjustments: [{ id: "adv", employeeId: "beau", kind: "cash_advance", amount: 600, hours: 0, tierHours: null, reason: "advance" }] },
+    hours: { beau: { hours: 20, source: "manual" } },
+    priorRates: {},
+    writerSales: {},
+    tows: [],
+    today: "2026-12-10",
+  }).techs.find((person) => person.id === "beau");
+  assert.ok(deducted.totalPay < 0);
+  assert.ok(deducted.checks.some((check) => check.code === "negative_pay"));
+});
+
+test("PTO without history uses the plan rate, and a fixed week adds none", () => {
+  const week = emptyWeekState();
+  week.adjustments = [
+    { id: "mario-pto", employeeId: "mario", kind: "pto", amount: 0, hours: 8, tierHours: null, reason: "pto" },
+    { id: "corley-pto", employeeId: "corley", kind: "pto", amount: 0, hours: 8, tierHours: null, reason: "pto" },
+  ];
+  const payroll = calculateWeek({
+    settings,
+    week,
+    hours: { mario: { hours: 40, source: "manual" }, corley: { hours: 40, source: "manual" } },
+    priorRates: { mario: [], corley: [] },
+    writerSales: {},
+    tows: [],
+    today: "2026-12-10",
+  });
+  const mario = payroll.techs.find((person) => person.id === "mario");
+  const corley = payroll.techs.find((person) => person.id === "corley");
+  assert.equal(earnedTier(settings.technicians.find((person) => person.id === "mario"), 40).rate, 23.75);
+  assert.equal(mario.ptoRate, 20);
+  assert.equal(mario.ptoPay, 160);
+  assert.equal(mario.totalPay, money(650 + 800 + 160));
+  assert.equal(corley.ptoPay, 0);
+  assert.equal(corley.ptoRate, 0);
+  assert.equal(corley.salaryPay, 1600);
+  assert.equal(corley.totalPay, 2405);
+  const saved = mergeSettings({
+    technicians: [{ ...settings.technicians.find((person) => person.id === "corley"), baseKind: "fixed", baseAmount: 1200 }],
+  });
+  assert.equal(saved.technicians.find((person) => person.id === "corley").baseAmount, 0);
+  assert.equal(saved.technicians.find((person) => person.id === "corley").baseKind, "none");
+  assert.equal(settings.technicians.find((person) => person.id === "corley").baseAmount, 0);
 });
 
 test("writer leftover is split by tenure and a negative leftover pays zero", () => {

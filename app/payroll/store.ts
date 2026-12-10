@@ -86,6 +86,8 @@ export function mergeSettings(stored: Partial<PayrollSettings> | null | undefine
         qbBaseStyle: adoptWeekly ? "weekly" : (tech.qbBaseStyle || fallback?.qbBaseStyle || "hourly"),
         baseHourlyRate: tech.baseHourlyRate ?? fallback?.baseHourlyRate ?? 0,
         qbWeeklyBase: adoptWeekly ? (fallback?.qbWeeklyBase ?? 0) : (tech.qbWeeklyBase ?? fallback?.qbWeeklyBase ?? 0),
+        baseKind: tech.id === "corley" && Number(tech.baseAmount) === 1200 ? "none" : (tech.baseKind ?? fallback?.baseKind ?? "none"),
+        baseAmount: tech.id === "corley" && Number(tech.baseAmount) === 1200 ? 0 : (tech.baseAmount ?? fallback?.baseAmount ?? 0),
         salaryAmount: tech.salaryAmount ?? fallback?.salaryAmount ?? 0,
         fixedBilledLine: tech.fixedBilledLine ?? fallback?.fixedBilledLine ?? 0,
         fixedReimbursement: tech.fixedReimbursement ?? fallback?.fixedReimbursement ?? 0,

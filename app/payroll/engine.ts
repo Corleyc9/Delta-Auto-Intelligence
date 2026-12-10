@@ -508,22 +508,25 @@ export function calculateWeek(input: {
     const rawBonus = packaged ? 0 : money(production - base);
     const bonus = packaged ? 0 : plan.guaranteedBase ? money(Math.max(0, rawBonus)) : rawBonus;
     const pto = ptoRateFrom(input.priorRates[plan.id] ?? [], settings.ptoAverageWeeks);
-    if (pieces.ptoHours > 0 && !pto.complete) {
+    const planPtoRate = plan.payStyle === "salary_hourly" ? (plan.straightRate || 0) : plan.payStyle === "fixed_weekly" ? 0 : earned.rate;
+    if (pieces.ptoHours > 0 && plan.payStyle !== "fixed_weekly" && !pto.complete) {
       lineChecks.push({
         code: "pto_history",
         severity: "warning",
         employee: plan.name,
         message: pto.used
           ? `${plan.name} PTO rate uses ${pto.used} weeks, not ${settings.ptoAverageWeeks}.`
-          : `${plan.name} has no prior weeks. PTO uses this week's earned rate.`,
+          : plan.payStyle === "salary_hourly"
+            ? `${plan.name} has no prior weeks. PTO uses the plan rate of ${planPtoRate}.`
+            : `${plan.name} has no prior weeks. PTO uses this week's earned rate.`,
       });
     }
-    const rateForPto = pto.used ? pto.rate : earned.rate;
-    const ptoPay = money(pieces.ptoHours * rateForPto);
+    const rateForPto = plan.payStyle === "fixed_weekly" ? 0 : (pto.used ? pto.rate : planPtoRate);
+    const ptoPay = plan.payStyle === "fixed_weekly" ? 0 : money(pieces.ptoHours * rateForPto);
     const net = money(bonus + ptoPay + pieces.extraPay - pieces.cashAdvance - pieces.reimbursement);
     const wages = packaged ? money(salaryPay + production) : plan.guaranteedBase ? money(base + Math.max(0, rawBonus)) : production;
     const totalPay = money(wages + nonWage + ptoPay + pieces.extraPay - pieces.cashAdvance - pieces.reimbursement);
-    if (bonus < 0 || net < 0 || totalPay < 0) {
+    if (totalPay < 0) {
       lineChecks.push({ code: "negative_pay", severity: "error", employee: plan.name, message: `${plan.name} pay is negative (${totalPay}).` });
     }
     checks.push(...lineChecks);

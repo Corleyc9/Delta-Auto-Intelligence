@@ -147,7 +147,7 @@ export function defaultSettings(): PayrollSettings {
           [42, 46.25], [44, 47.25], [46, 48.25], [48, 49.25], [50, 50.25], [52, 51.25],
           [54, 52.25], [56, 53.25], [58, 54.25], [60, 55.25],
         ]),
-        baseKind: "fixed",
+        baseKind: "none",
         baseAmount: 0,
         baseRate: 0,
         qbBaseStyle: "weekly",
