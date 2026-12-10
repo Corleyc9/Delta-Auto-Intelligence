@@ -50,11 +50,11 @@ Configure these on the Worker. Never commit values.
 | `DASHBOARD_PASSWORD` | Shared login for user `delta` |
 | `TECH_SCHEDULE_PIN` | Optional override for the shop schedule PIN (username `tech`). Leave unset and set the PIN on the Tech Board instead. Never commit the value. |
 | `DASHBOARD_SESSION_SECRET` | Signs `delta_dashboard_session` (falls back to the dashboard password if unset) |
-| `PAYROLL_PIN` | 4–8 digit PIN for the payroll screen after the dashboard login. `npx wrangler secret put PAYROLL_PIN`. Never commit or log it. Cfo and the shop reader do not use it. |
-| `PAYROLL_BOT_KEY` | Bearer key for Cfo’s payroll API. `openssl rand -hex 32`, then `npx wrangler secret put PAYROLL_BOT_KEY`. Never commit it. |
+| `PAYROLL_PIN` | Optional. If this Worker secret is set, it is the payroll PIN and it wins over a PIN saved in the app. If it is not set, the first visit to `/payroll` after the dashboard login asks Devin to create a 4–8 digit PIN. Only a salted hash is stored in D1. |
+| `PAYROLL_BOT_KEY` | Optional Worker secret for Cfo. If it is unset, open Payroll → Settings → **Connect Cfo**. The key is shown once. Only its hash is stored. The bot API stays off until a secret or a saved key exists. |
 | `PAYROLL_CFO_WEBHOOK_URL` | Where a new payroll request is POSTed. A plain variable is fine. |
 | `PAYROLL_CFO_WEBHOOK_SECRET` | HMAC-SHA256 secret for `X-Payroll-Signature`. Store it as a Worker secret. |
-| `PAYROLL_PASSWORD` | Unused. Payroll used to ask for a second password. That lock is gone. |
+| `PAYROLL_PASSWORD` | Unused. The old second password is not used. Payroll uses the PIN created on `/payroll`, or `PAYROLL_PIN` when that secret is set. |
 | `PAYROLL_SESSION_SECRET` | Unused. It signed the old `delta_payroll_session` cookie. |
 | `READER_API_KEY` | Windows reader `x-reader-key` |
 | `SITES_MACHINE_TOKEN` | Optional Sites dispatch header; local/Cloudflare deploys can use a placeholder |
@@ -356,7 +356,7 @@ Reports still go only on that RO's own Bay Scan check-in report concern, through
 
 ## Payroll
 
-Open it from **More → office → Payroll**, or go directly to `/payroll`. Sign in with the dashboard user `delta` and `DASHBOARD_PASSWORD`. That login is the manager access. The shop PIN (`/tech`) cannot open payroll or `/api/payroll`. There is no second payroll password. The old screen asked for `PAYROLL_PASSWORD` and disabled Unlock when that secret was missing, which is why the page could not be opened.
+Open it from **More → office → Payroll**, or go directly to `/payroll`. Sign in with the dashboard user `delta` and `DASHBOARD_PASSWORD`. That login is the manager access. The shop PIN (`/tech`) cannot open payroll or `/api/payroll`. After that login, payroll asks for its own PIN. The first time, the page says **Create your payroll PIN**: enter 4 to 8 digits twice on the keypad. Only a salted hash is stored. **Change PIN** in Settings asks for the current PIN first. If the Worker secret `PAYROLL_PIN` is set, that secret is the PIN and the saved one is not used. **Lock payroll** clears the 12-hour cookie. Five wrong tries lock entry for 15 minutes.
 
 Pay weeks start on Wednesday and end on Tuesday (`America/Chicago`) unless Settings changes the start day. Tow sheets are due Wednesday unless that day is changed. A driver with no entries after the due day shows **sheet not received**.
 
@@ -408,7 +408,7 @@ Towbook’s Excel file prefixes SpreadsheetML tags with `x:` (`<x:row>`, `<x:c>`
 
 ### Payroll PIN
 
-Opening `/payroll`, and every payroll API called with the dashboard session (including the Towbook upload), asks for `PAYROLL_PIN` after the normal `delta` login. Set it with `npx wrangler secret put PAYROLL_PIN`. Use 4 to 8 digits. It is not stored in the repo and it is not written to logs. Until the secret is set, the page says **Payroll PIN not set up** and the APIs answer 503.
+Opening `/payroll`, and every payroll API called with the dashboard session (including the Towbook upload), asks for the payroll PIN after the normal `delta` login. On a new shop the page says **Create your payroll PIN**. A Worker secret named `PAYROLL_PIN`, when set, is used instead. The PIN is not written to logs. Until a PIN exists, those APIs answer 503.
 
 The entry screen is a numeric keypad. A correct PIN sets `delta_payroll_session`, an HttpOnly Secure SameSite=Strict cookie signed with the PIN, for 12 hours. **Lock payroll** clears it. Five wrong tries lock entry for 15 minutes. Cfo (`Authorization: Bearer $PAYROLL_BOT_KEY`) and the shop reader (`x-reader-key`) are not asked for the PIN.
 
@@ -442,7 +442,7 @@ Auth header: `Authorization: Bearer $PAYROLL_BOT_KEY`. Missing key: 503. Wrong k
 
 Base URL: the origin the dashboard is served from. `wrangler.toml` names the Worker `delta-auto-intelligence` and the custom domain `deltaintelligence.cc`. This repo does not confirm that DNS is pointed here. Use `https://deltaintelligence.cc` only after cutover. Until then, use the Worker host you actually have open.
 
-Store the key as a Cloudflare secret (`npx wrangler secret put PAYROLL_BOT_KEY`). Put the same value in Cfo’s secret store, not in git, chat, or the repo. Rotate it by setting a new secret.
+Create the key in Payroll → Settings → **Connect Cfo**. It is shown once, with **Copy** and the words **Paste this into Cfo**. Only a hash is stored. **Regenerate** replaces it and the old key stops working. A Worker secret named `PAYROLL_BOT_KEY`, when set, is also accepted. Put the key in Cfo’s secret store, not in git or chat. The bot API answers 503 until one of those keys exists.
 
 Weeks accept any date inside the week and are stored on the week-start day (Wednesday by default). A locked or finalized week returns 409 unless the body includes `"unlock": true`. That flag allows the one write. It does not unlock the week.
 

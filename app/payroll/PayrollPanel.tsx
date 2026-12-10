@@ -40,15 +40,18 @@ export default function PayrollPanel(_props: { weekly?: unknown; lastWeek?: unkn
   const [bundle, setBundle] = useState<Bundle | null>(null);
   const [error, setError] = useState("");
   const [savedAt, setSavedAt] = useState("");
-  const [pinState, setPinState] = useState<"loading" | "unset" | "enter" | "ready">("loading");
+  const [pinState, setPinState] = useState<"loading" | "create" | "enter" | "ready">("loading");
+  const [pinSource, setPinSource] = useState<"secret" | "stored" | "create">("create");
   const [pinError, setPinError] = useState("");
   const range = payWeekContaining(weekDate, settings.weekStartDay);
 
   useEffect(() => {
     fetch("/api/payroll/session", { cache: "no-store" }).then((response) => response.json()).then((data) => {
-      if (!data.configured) setPinState("unset");
-      else if (data.authenticated) setPinState("ready");
-      else setPinState("enter");
+      if (!data.configured || data.source === "create") { setPinState("create"); setPinSource("create"); }
+      else {
+        setPinSource(data.source === "secret" ? "secret" : "stored");
+        setPinState(data.authenticated ? "ready" : "enter");
+      }
       if (data.lockedUntil) setPinError("Too many attempts. Payroll is locked for 15 minutes.");
     }).catch(() => setPinState("enter"));
   }, []);
@@ -138,7 +141,7 @@ export default function PayrollPanel(_props: { weekly?: unknown; lastWeek?: unkn
     {tab === "week" && payroll && <WeekView range={range} due={bundle?.due || ""} payroll={payroll} week={week} locked={locked} notes={bundle?.sources.notes || []} gross={bundle?.sources.shop?.grossProfit ?? null} savedAt={savedAt} settings={settings} onWeekDate={setWeekDate} weekDate={weekDate} onWeek={setWeek} onSave={() => saveWeek(week)} onLock={() => { const pending = payroll.drivers.flatMap((driver) => driver.calls).filter((call) => call.checks.some((check) => check.code === "invoice_detail")); if (pending.length) { setError(`Cannot lock this week. ${pending.length} Towbook calls still need invoice detail.`); return; } saveWeek({ ...week, locked: true, finalized: true, lockedAt: new Date().toISOString() }); }} onUnlock={() => saveWeek({ ...week, locked: false, finalized: false, lockedAt: null }, true)} onCsv={downloadCsv} onReload={() => fetch(`/api/payroll/week?week=${range.start}`, { cache: "no-store" }).then((response) => response.json()).then(setBundle)} />}
     {tab === "inbox" && <Inbox settings={settings} weekStart={range.start} />}
     {tab === "report" && <Report />}
-    {tab === "settings" && <SettingsForm settings={settings} onChange={setSettings} onSave={() => saveSettings(settings)} />}
+    {tab === "settings" && <SettingsForm settings={settings} pinSource={pinSource} onChange={setSettings} onSave={() => saveSettings(settings)} />}
   </section>;
 }
 
@@ -426,7 +429,7 @@ function Report() {
   </div>;
 }
 
-function SettingsForm({ settings, onChange, onSave }: { settings: PayrollSettings; onChange: (settings: PayrollSettings) => void; onSave: () => void }) {
+function SettingsForm({ settings, pinSource, onChange, onSave }: { settings: PayrollSettings; pinSource: "secret" | "stored" | "create"; onChange: (settings: PayrollSettings) => void; onSave: () => void }) {
   function patch(next: Partial<PayrollSettings>) { onChange({ ...settings, ...next }); }
   return <div className="no-print">
     <article className="payroll-wide-card">
@@ -458,6 +461,11 @@ function SettingsForm({ settings, onChange, onSave }: { settings: PayrollSetting
         <label>Commission %<input type="number" step="0.1" value={driver.commissionPercent * 100} onChange={(event) => patch({ drivers: settings.drivers.map((item, itemIndex) => itemIndex === index ? { ...item, commissionPercent: Number(event.target.value) / 100 } : item) })} /></label>
         <label>No-call night $<input type="number" step="1" value={driver.noCallNightAmount} onChange={(event) => patch({ drivers: settings.drivers.map((item, itemIndex) => itemIndex === index ? { ...item, noCallNightAmount: Number(event.target.value) } : item) })} /></label>
       </div>)}
+    </article>
+    <article className="payroll-wide-card">
+      <h3 className="payroll-section-title">Access</h3>
+      {pinSource === "stored" && <ChangePin />}
+      <CfoConnect />
     </article>
     <article className="payroll-wide-card">
       <h3 className="payroll-section-title">Technicians</h3>
@@ -508,32 +516,92 @@ function SettingsForm({ settings, onChange, onSave }: { settings: PayrollSetting
   </div>;
 }
 
-function PinGate({ state, message, onUnlocked, onMessage }: { state: "loading" | "unset" | "enter"; message: string; onUnlocked: () => void; onMessage: (value: string) => void }) {
+function Keypad({ onSubmit }: { onSubmit: (pin: string) => void }) {
   const [digits, setDigits] = useState("");
-  async function submit(pin = digits) {
+  return <>
+    <p className="payroll-pin-dots">{digits.replace(/./g, "•") || " "}</p>
+    <div className="payroll-keypad">
+      {["1", "2", "3", "4", "5", "6", "7", "8", "9", "clear", "0", "ok"].map((key) => <button type="button" key={key} onClick={() => {
+        if (key === "clear") { setDigits(""); return; }
+        if (key === "ok") { onSubmit(digits); setDigits(""); return; }
+        setDigits(`${digits}${key}`.slice(0, 8));
+      }}>{key === "ok" ? "Enter" : key === "clear" ? "Clear" : key}</button>)}
+    </div>
+  </>;
+}
+
+function PinGate({ state, message, onUnlocked, onMessage }: { state: "loading" | "create" | "enter"; message: string; onUnlocked: () => void; onMessage: (value: string) => void }) {
+  const [first, setFirst] = useState("");
+  async function submit(pin: string) {
+    if (state === "create") {
+      if (pin.length < 4) { onMessage("Use 4 to 8 digits."); return; }
+      if (!first) { setFirst(pin); onMessage("Enter the same PIN again."); return; }
+      const response = await fetch("/api/payroll/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "create", pin: first, confirm: pin }) });
+      const data = await response.json();
+      if (response.ok) { onUnlocked(); return; }
+      setFirst("");
+      onMessage(data.error || "Could not save the PIN.");
+      return;
+    }
     const response = await fetch("/api/payroll/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }) });
     const data = await response.json();
     if (response.ok) { onUnlocked(); return; }
-    setDigits("");
     onMessage(data.error || "Incorrect PIN.");
   }
   return <section className="payroll-lock"><div className="payroll-lock-card">
     <div className="login-mark">#</div>
     <p className="eyebrow">PAYROLL</p>
-    <h2>{state === "unset" ? "Payroll PIN not set up" : "Enter payroll PIN"}</h2>
+    <h2>{state === "create" ? "Create your payroll PIN" : "Enter payroll PIN"}</h2>
     {state === "loading" && <p>Checking access.</p>}
-    {state === "unset" && <p>Set the Worker secret PAYROLL_PIN with npx wrangler secret put PAYROLL_PIN. Do not put the PIN in the repo.</p>}
-    {state === "enter" && <>
-      <p className="payroll-pin-dots">{digits.replace(/./g, "•") || " "}</p>
-      <div className="payroll-keypad">
-        {["1", "2", "3", "4", "5", "6", "7", "8", "9", "clear", "0", "ok"].map((key) => <button type="button" key={key} onClick={() => {
-          if (key === "clear") { setDigits(""); return; }
-          if (key === "ok") { void submit(); return; }
-          const next = `${digits}${key}`.slice(0, 8);
-          setDigits(next);
-        }}>{key === "ok" ? "Enter" : key === "clear" ? "Clear" : key}</button>)}
-      </div>
-    </>}
+    {state === "create" && <p>{first ? "Enter the same PIN again." : "Choose 4 to 8 digits. This PIN is saved for this shop."}</p>}
+    {state !== "loading" && <Keypad onSubmit={(pin) => void submit(pin)} />}
     {message && <div className="login-error">{message}</div>}
   </div></section>;
+}
+
+function ChangePin() {
+  const [step, setStep] = useState<"current" | "next" | "confirm">("current");
+  const [current, setCurrent] = useState("");
+  const [nextPin, setNextPin] = useState("");
+  const [message, setMessage] = useState("");
+  async function submit(pin: string) {
+    if (pin.length < 4) { setMessage("Use 4 to 8 digits."); return; }
+    if (step === "current") { setCurrent(pin); setStep("next"); setMessage("Enter the new PIN."); return; }
+    if (step === "next") { setNextPin(pin); setStep("confirm"); setMessage("Enter the new PIN again."); return; }
+    const response = await fetch("/api/payroll/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "change", current, pin: nextPin, confirm: pin }) });
+    const data = await response.json();
+    if (!response.ok) { setStep("current"); setCurrent(""); setNextPin(""); setMessage(data.error || "Could not change the PIN."); return; }
+    setStep("current"); setCurrent(""); setNextPin(""); setMessage("PIN changed.");
+  }
+  return <div>
+    <h3 className="payroll-section-title">Change PIN</h3>
+    <p>{step === "current" ? "Enter the current PIN." : step === "next" ? "Enter the new PIN." : "Enter the new PIN again."}</p>
+    <Keypad onSubmit={(pin) => void submit(pin)} />
+    {message && <p>{message}</p>}
+  </div>;
+}
+
+function CfoConnect() {
+  const [connected, setConnected] = useState(false);
+  const [key, setKey] = useState("");
+  const [message, setMessage] = useState("");
+  useEffect(() => { fetch("/api/payroll/bot-key", { cache: "no-store" }).then((response) => response.json()).then((data) => setConnected(Boolean(data.connected))).catch(() => setMessage("Could not check the Cfo key.")); }, []);
+  async function generate() {
+    const response = await fetch("/api/payroll/bot-key", { method: "POST" });
+    const data = await response.json();
+    if (!response.ok) { setMessage(data.error || "Could not create a key."); return; }
+    setKey(data.key || "");
+    setConnected(true);
+    setMessage(data.replaced ? "The previous key no longer works." : "");
+  }
+  return <div>
+    <h3 className="payroll-section-title">Cfo</h3>
+    <button type="button" onClick={() => void generate()}>{connected ? "Regenerate" : "Connect Cfo"}</button>
+    {key && <div>
+      <p>Paste this into Cfo</p>
+      <code>{key}</code>
+      <button type="button" onClick={() => void navigator.clipboard.writeText(key)}>Copy</button>
+    </div>}
+    {message && <p>{message}</p>}
+  </div>;
 }

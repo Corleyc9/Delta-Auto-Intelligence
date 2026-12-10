@@ -3,6 +3,31 @@ import type { PayrollActor } from "./access.ts";
 import { mergeInvoiceFees, payWeekContaining, type InvoiceFeePatch, type TowCall } from "./engine.ts";
 import { emptyWeekState, type ManagerBracket, type PayrollSettings, type RequestStatus, type WeekState } from "./types.ts";
 
+export type LocalAuth = { pinSalt: string; pinHash: string; pinIterations: number; botKeyHash: string };
+
+export async function readLocalAuth(db: Sql): Promise<LocalAuth> {
+  const row = await db.prepare(`SELECT pin_salt, pin_hash, pin_iterations, bot_key_hash FROM payroll_local_auth WHERE id = 1`).bind().first<{ pin_salt: string; pin_hash: string; pin_iterations: number; bot_key_hash: string }>();
+  return { pinSalt: row?.pin_salt || "", pinHash: row?.pin_hash || "", pinIterations: Number(row?.pin_iterations) || 0, botKeyHash: row?.bot_key_hash || "" };
+}
+
+async function saveLocalAuth(db: Sql, auth: LocalAuth) {
+  const updatedAt = new Date().toISOString();
+  await db.prepare(
+    `INSERT INTO payroll_local_auth (id, pin_salt, pin_hash, pin_iterations, bot_key_hash, updated_at) VALUES (1, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET pin_salt = excluded.pin_salt, pin_hash = excluded.pin_hash, pin_iterations = excluded.pin_iterations, bot_key_hash = excluded.bot_key_hash, updated_at = excluded.updated_at`,
+  ).bind(auth.pinSalt, auth.pinHash, auth.pinIterations, auth.botKeyHash, updatedAt).run();
+}
+
+export async function writeStoredPin(db: Sql, salt: string, hash: string, iterations: number) {
+  const current = await readLocalAuth(db);
+  await saveLocalAuth(db, { ...current, pinSalt: salt, pinHash: hash, pinIterations: iterations });
+}
+
+export async function writeBotKeyHash(db: Sql, botKeyHash: string) {
+  const current = await readLocalAuth(db);
+  await saveLocalAuth(db, { ...current, botKeyHash });
+}
+
 export type Sql = {
   prepare(query: string): {
     bind(...args: unknown[]): {

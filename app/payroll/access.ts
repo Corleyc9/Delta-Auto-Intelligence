@@ -1,15 +1,14 @@
-import { constantTimeEqual } from "../lib/crypto.ts";
+import { authorizeBotKey } from "./pin.ts";
 
 export const PAYROLL_BOT_KEY = "PAYROLL_BOT_KEY";
 
-/** Bearer auth for Cfo. 503 when the secret is unset, 401 when the key is wrong. */
-export function payrollBotAuth(authorization: string | null, secret: unknown): Response | null {
-  const key = typeof secret === "string" ? secret.trim() : "";
-  if (!key) return Response.json({ error: "Payroll bot API is disabled (PAYROLL_BOT_KEY is not set)" }, { status: 503 });
+/** Bearer auth for Cfo. 503 until a Worker secret or a stored key exists. 401 when the key is wrong. */
+export async function payrollBotAuth(authorization: string | null, secret: unknown, storedHash = ""): Promise<Response | null> {
+  const key = typeof secret === "string" ? secret : "";
   const match = String(authorization || "").match(/^Bearer\s+(.+)$/i);
-  if (!match || !constantTimeEqual(match[1].trim(), key)) {
-    return Response.json({ error: "Invalid payroll bot key" }, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
-  }
+  const decision = await authorizeBotKey(match?.[1] || "", key, storedHash);
+  if (decision === "missing") return Response.json({ error: "Payroll bot API is disabled (PAYROLL_BOT_KEY is not set)" }, { status: 503 });
+  if (decision === "invalid") return Response.json({ error: "Invalid payroll bot key" }, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
   return null;
 }
 

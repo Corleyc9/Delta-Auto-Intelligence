@@ -2,7 +2,7 @@ import { ensureSchema } from "@/db/ensure-schema";
 import { runtimeEnv } from "@/app/lib/runtime";
 import { requirePayroll } from "@/app/payroll-auth";
 import { cfoActor, payrollBotAuth, uiActor, type PayrollActor } from "./access.ts";
-import type { Sql } from "./store.ts";
+import { readLocalAuth, type Sql } from "./store.ts";
 
 export async function openDb() {
   const env = await runtimeEnv();
@@ -12,7 +12,7 @@ export async function openDb() {
 
 export async function guardBot(request: Request): Promise<{ error: Response } | { db: Sql; env: Record<string, unknown>; actor: PayrollActor }> {
   const { env, db } = await openDb();
-  const denied = payrollBotAuth(request.headers.get("authorization"), env.PAYROLL_BOT_KEY);
+  const denied = await payrollBotAuth(request.headers.get("authorization"), env.PAYROLL_BOT_KEY, (await readLocalAuth(db)).botKeyHash);
   if (denied) return { error: denied };
   return { db, env, actor: cfoActor() };
 }

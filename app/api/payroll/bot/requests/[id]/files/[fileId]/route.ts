@@ -1,12 +1,13 @@
 import { requirePayroll } from "@/app/payroll-auth";
 import { payrollBotAuth } from "@/app/payroll/access";
 import { openDb } from "@/app/payroll/guard";
+import { readLocalAuth } from "@/app/payroll/store";
 import { r2Bucket } from "@/app/lib/r2";
 
 export async function GET(request: Request, context: { params: Promise<{ id: string; fileId: string }> }) {
   const { env, db } = await openDb();
   if (request.headers.get("authorization")) {
-    const denied = payrollBotAuth(request.headers.get("authorization"), env.PAYROLL_BOT_KEY);
+    const denied = await payrollBotAuth(request.headers.get("authorization"), env.PAYROLL_BOT_KEY, (await readLocalAuth(db)).botKeyHash);
     if (denied) return denied;
   } else {
     const denied = await requirePayroll();

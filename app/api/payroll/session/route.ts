@@ -1,9 +1,9 @@
 import { requireApiUser } from "@/app/chatgpt-auth";
 import { ensureSchema } from "@/db/ensure-schema";
 import { runtimeEnv } from "@/app/lib/runtime";
-import { clearPayrollCookie, payrollConfigured, payrollCookie, payrollAuthorized } from "@/app/payroll-auth";
-import { configuredPin, pinAttempt, verifyPin, type PinGuard } from "@/app/payroll/pin";
-import { audit, type Sql } from "@/app/payroll/store";
+import { clearPayrollCookie, payrollAuthorized, payrollCookie, payrollSigningKey } from "@/app/payroll-auth";
+import { configuredPin, hashPin, pinAttempt, verifyPin, verifyStoredPin, type PinGuard } from "@/app/payroll/pin";
+import { audit, readLocalAuth, writeStoredPin, type Sql } from "@/app/payroll/store";
 import { uiActor } from "@/app/payroll/access";
 
 async function guardRow(db: Sql): Promise<PinGuard> {
@@ -22,34 +22,77 @@ async function saveGuard(db: Sql, state: PinGuard) {
 export async function GET() {
   const dashboard = await requireApiUser();
   if (dashboard instanceof Response) return dashboard;
-  const configured = await payrollConfigured();
-  if (!configured) return Response.json({ configured: false, authenticated: false, error: "Payroll PIN not set up" });
+  const signing = await payrollSigningKey();
+  if (signing.source === "none") return Response.json({ configured: false, source: "create", authenticated: false });
   const { env } = await runtimeEnv();
   await ensureSchema(env.DB);
-  const state = await guardRow(env.DB);
+  const state = await guardRow(env.DB as Sql);
   const locked = state.lockedUntil > Date.now();
   return Response.json({
     configured: true,
+    source: signing.source,
     authenticated: await payrollAuthorized(),
     lockedUntil: locked ? new Date(state.lockedUntil).toISOString() : null,
   });
+}
+
+async function acceptPin(db: Sql, supplied: string, signing: { key: string; source: "secret" | "stored" | "none" }): Promise<boolean> {
+  if (signing.source === "secret") return verifyPin(supplied, signing.key);
+  const stored = await readLocalAuth(db);
+  return verifyStoredPin(supplied, stored.pinSalt, stored.pinHash, stored.pinIterations);
 }
 
 export async function POST(request: Request) {
   const dashboard = await requireApiUser();
   if (dashboard instanceof Response) return dashboard;
   const { env } = await runtimeEnv();
-  const pin = configuredPin(env.PAYROLL_PIN);
-  if (!pin) return Response.json({ error: "Payroll PIN not set up" }, { status: 503 });
   await ensureSchema(env.DB);
   const db = env.DB as Sql;
-  const body = await request.json() as { pin?: string };
+  const body = await request.json() as { pin?: string; confirm?: string; current?: string; action?: string };
+  const signing = await payrollSigningKey();
+  const action = String(body.action || "login");
+
+  if (action === "create") {
+    if (signing.source === "secret") return Response.json({ error: "The payroll PIN is set on the Worker." }, { status: 409 });
+    if (signing.source === "stored") return Response.json({ error: "A payroll PIN is already saved." }, { status: 409 });
+    const pin = configuredPin(body.pin);
+    const confirm = configuredPin(body.confirm);
+    if (!pin || pin !== confirm || String(body.pin) !== String(body.confirm)) return Response.json({ error: "Enter the same 4 to 8 digit PIN twice." }, { status: 400 });
+    const hashed = await hashPin(pin);
+    await writeStoredPin(db, hashed.salt, hashed.hash, hashed.iterations);
+    await audit(db, uiActor(), "payroll_pin_created", "", "", {});
+    return Response.json({ ok: true }, { headers: { "Set-Cookie": await payrollSessionCookieFor(hashed.hash) } });
+  }
+
+  if (action === "change") {
+    if (signing.source === "secret") return Response.json({ error: "The payroll PIN is set on the Worker." }, { status: 409 });
+    if (signing.source !== "stored" || !(await payrollAuthorized())) return Response.json({ error: "Payroll PIN required" }, { status: 401 });
+    const now = Date.now();
+    const current = await guardRow(db);
+    if (current.lockedUntil > now) return Response.json({ error: "Too many attempts. Payroll is locked for 15 minutes.", lockedUntil: new Date(current.lockedUntil).toISOString() }, { status: 429 });
+    const result = pinAttempt(current, now, await acceptPin(db, String(body.current ?? ""), signing));
+    await saveGuard(db, result.state);
+    if (result.status !== "ok") {
+      if (result.state.lockedUntil > now) return Response.json({ error: "Too many attempts. Payroll is locked for 15 minutes.", lockedUntil: new Date(result.state.lockedUntil).toISOString() }, { status: 429 });
+      const left = 5 - result.state.failures;
+      return Response.json({ error: left > 0 ? `Incorrect PIN. ${left} attempts left.` : "Incorrect PIN." }, { status: 401 });
+    }
+    const pin = configuredPin(body.pin);
+    const confirm = configuredPin(body.confirm);
+    if (!pin || pin !== confirm || String(body.pin) !== String(body.confirm)) return Response.json({ error: "Enter the same 4 to 8 digit PIN twice." }, { status: 400 });
+    const hashed = await hashPin(pin);
+    await writeStoredPin(db, hashed.salt, hashed.hash, hashed.iterations);
+    await audit(db, uiActor(), "payroll_pin_changed", "", "", {});
+    return Response.json({ ok: true }, { headers: { "Set-Cookie": await payrollSessionCookieFor(hashed.hash) } });
+  }
+
+  if (signing.source === "none") return Response.json({ error: "Payroll PIN not set up" }, { status: 503 });
   const now = Date.now();
   const current = await guardRow(db);
   if (current.lockedUntil > now) {
     return Response.json({ error: "Too many attempts. Payroll is locked for 15 minutes.", lockedUntil: new Date(current.lockedUntil).toISOString() }, { status: 429 });
   }
-  const result = pinAttempt(current, now, verifyPin(String(body.pin ?? ""), pin));
+  const result = pinAttempt(current, now, await acceptPin(db, String(body.pin ?? ""), signing));
   await saveGuard(db, result.state);
   if (result.state.lockedUntil > now) {
     return Response.json({ error: "Too many attempts. Payroll is locked for 15 minutes.", lockedUntil: new Date(result.state.lockedUntil).toISOString() }, { status: 429 });
@@ -60,6 +103,11 @@ export async function POST(request: Request) {
   }
   await audit(db, uiActor(), "payroll_unlock", "", "", {});
   return Response.json({ ok: true }, { headers: { "Set-Cookie": await payrollCookie() } });
+}
+
+async function payrollSessionCookieFor(key: string) {
+  const { payrollSessionCookie } = await import("@/app/payroll/pin");
+  return payrollSessionCookie(key);
 }
 
 export async function DELETE() {

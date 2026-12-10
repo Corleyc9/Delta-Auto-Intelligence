@@ -58,6 +58,53 @@ export function clearPayrollSessionCookie(): string {
 
 export async function payrollSessionValid(cookieHeader: string | null, pin: string, now = Date.now()): Promise<boolean> {
   const [expires, signature] = readCookie(cookieHeader).split(".");
-  if (!expires || !signature || Number(expires) < now || !configuredPin(pin)) return false;
+  if (!expires || !signature || Number(expires) < now || !pin) return false;
   return timingSafeEqual(signature, await hmac(pin, expires));
+}
+
+export const PIN_HASH_ITERATIONS = 100_000;
+
+function hex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function bytesFromHex(value: string): Uint8Array {
+  const bytes = new Uint8Array(value.length / 2);
+  for (let index = 0; index < bytes.length; index += 1) bytes[index] = Number.parseInt(value.slice(index * 2, index * 2 + 2), 16);
+  return bytes;
+}
+
+/** Salted PBKDF2 hash. The PIN itself is not returned. */
+export async function hashPin(pin: string, iterations = PIN_HASH_ITERATIONS): Promise<{ salt: string; hash: string; iterations: number }> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations, hash: "SHA-256" }, key, 256);
+  return { salt: hex(salt), hash: hex(new Uint8Array(bits)), iterations };
+}
+
+export async function verifyStoredPin(pin: string, salt: string, hash: string, iterations: number): Promise<boolean> {
+  if (!configuredPin(pin) || !salt || !hash || iterations < 1) return false;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: bytesFromHex(salt), iterations, hash: "SHA-256" }, key, 256);
+  return timingSafeEqual(hex(new Uint8Array(bits)), hash);
+}
+
+export function randomBotKey(): string {
+  return hex(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+export async function hashBotKey(key: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+  return hex(new Uint8Array(digest));
+}
+
+/** Secret wins when it matches. A stored hash matches the SHA-256 of the presented key. */
+export async function authorizeBotKey(presented: string, secret: string, storedHash: string): Promise<"missing" | "ok" | "invalid"> {
+  const envKey = secret.trim();
+  const stored = storedHash.trim();
+  if (!envKey && !stored) return "missing";
+  const token = presented.trim();
+  const secretOk = Boolean(envKey) && timingSafeEqual(token, envKey);
+  const storedOk = Boolean(stored && token) && timingSafeEqual(await hashBotKey(token), stored);
+  return secretOk || storedOk ? "ok" : "invalid";
 }

@@ -18,7 +18,7 @@ import {
   writerTenure,
   writeAllowed,
 } from "../app/payroll/engine.ts";
-import { pinAttempt, payrollSessionValid, payrollSessionCookie, verifyPin } from "../app/payroll/pin.ts";
+import { authorizeBotKey, hashBotKey, hashPin, pinAttempt, payrollSessionValid, payrollSessionCookie, randomBotKey, verifyPin, verifyStoredPin } from "../app/payroll/pin.ts";
 import { rowsFromXlsx } from "../app/payroll/xlsx.ts";
 import { callAnalysisCalls, parseCsv, towbookCalls } from "../app/payroll/towbook.ts";
 import { reconcileTows } from "../app/payroll/reconcile.ts";
@@ -562,6 +562,23 @@ test("payroll PIN compare and lockout", async () => {
   const header = cookie.split(";")[0];
   assert.equal(await payrollSessionValid(header, "1234", 1_000), true);
   assert.equal(await payrollSessionValid(header, "9999", 1_000), false);
+  const stored = await hashPin("2468", 1_000);
+  assert.equal(await verifyStoredPin("2468", stored.salt, stored.hash, stored.iterations), true);
+  assert.equal(await verifyStoredPin("2469", stored.salt, stored.hash, stored.iterations), false);
+  assert.equal(stored.hash.includes("2468"), false);
+  const signed = await payrollSessionCookie(stored.hash, 1_000);
+  assert.equal(await payrollSessionValid(signed.split(";")[0], stored.hash, 1_000), true);
+  assert.equal(await payrollSessionValid(signed.split(";")[0], "2468", 1_000), false);
+  const botKey = randomBotKey();
+  const botHash = await hashBotKey(botKey);
+  assert.equal(botKey.length, 64);
+  assert.equal(await authorizeBotKey(botKey, "", botHash), "ok");
+  assert.equal(await authorizeBotKey("nope", "", botHash), "invalid");
+  assert.equal(await authorizeBotKey("", "", ""), "missing");
+  assert.equal(await authorizeBotKey("worker-secret", "worker-secret", "different-hash"), "ok");
+  const replacement = randomBotKey();
+  assert.equal(await authorizeBotKey(botKey, "", await hashBotKey(replacement)), "invalid");
+  assert.equal(await authorizeBotKey(replacement, "", await hashBotKey(replacement)), "ok");
 });
 
 test("prior PTO rates are earned tiers from earlier sheet weeks", () => {
