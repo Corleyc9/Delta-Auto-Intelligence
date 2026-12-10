@@ -13,7 +13,8 @@ export function payrollBotAuth(authorization: string | null, secret: unknown): R
   return null;
 }
 
-export type PayrollActor = { source: "cfo" | "ui"; actor: "Cfo bot" | "UI user"; name: string };
+export type PayrollActor = { source: "cfo" | "ui" | "reader"; actor: string; name: string };
 
 export const cfoActor = (): PayrollActor => ({ source: "cfo", actor: "Cfo bot", name: "Cfo" });
 export const uiActor = (name = ""): PayrollActor => ({ source: "ui", actor: "UI user", name });
+export const readerActor = (): PayrollActor => ({ source: "reader", actor: "Shop reader", name: "Shop reader" });

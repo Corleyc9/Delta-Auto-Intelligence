@@ -2,7 +2,7 @@ import { centralCalendarDay } from "../lib/calendar.ts";
 import { findPerson, payWeekContaining, sheetDueDate, sheetMissingChecks, calculateWeek, type TowCall } from "./engine.ts";
 import { earnedRatesBefore, type HistoryTechWeek } from "./report.ts";
 import historyJson from "./sheet-history.json";
-import { readSettings, readTows, readWeek, type Sql } from "./store.ts";
+import { readSettings, readShopFinancials, readTows, readWeek, type Sql } from "./store.ts";
 import type { PayrollSettings, WeekState } from "./types.ts";
 
 const history = historyJson as { techs: HistoryTechWeek[] };
@@ -48,8 +48,8 @@ export async function loadSources(db: Sql, weekStart: string): Promise<LiveSourc
     notes: [
       "Billed hours are Tekmetric Technician Hours, column Billed Time, stored by the shop reader.",
       "Writer sales are the Realtime Service Writer report, Posted column.",
-      "Profit Details (profit sales, parts/other, sublet) are not in the reader snapshot. Enter them.",
-      "Tow calls are not in Tekmetric. Enter them here or send the on-call sheet to Cfo. Towbook is not connected.",
+      "Manager profit sales, parts/other, and sublet come from the shop reader's End of Day Profit Summary, or Profit Details totals when that report is favorited.",
+      "Tow calls come from a Towbook CSV export or from the shop reader when Towbook is signed in. The paper sheet is the reconciliation, not the only record.",
     ],
   };
 }
@@ -93,8 +93,9 @@ export function priorRatesFor(settings: PayrollSettings, weekStart: string) {
 export async function payrollFor(db: Sql, weekStart: string, settings?: PayrollSettings) {
   const resolved = settings ?? await readSettings(db);
   const week = await readWeek(db, weekStart);
-  const tows = await readTows(db, weekStart);
+  const tows = (await readTows(db, weekStart)).map(normalizeStoredCall);
   const sources = await loadSources(db, weekStart);
+  const financials = await readShopFinancials(db, weekStart);
   const today = centralCalendarDay();
   const payroll = calculateWeek({
     settings: resolved,
@@ -104,6 +105,7 @@ export async function payrollFor(db: Sql, weekStart: string, settings?: PayrollS
     writerSales: salesFor(resolved, week, sources),
     tows,
     today,
+    managerLive: financials,
   });
   const present = new Set(tows.map((call) => call.driverId));
   payroll.checks.push(...sheetMissingChecks({ settings: resolved, weekStart, today, driversWithEntries: present }));
@@ -116,9 +118,14 @@ export async function payrollFor(db: Sql, weekStart: string, settings?: PayrollS
     finalized: week.finalized,
     week,
     sources,
+    financials,
     payroll,
     tows,
   };
+}
+
+function normalizeStoredCall(call: TowCall): TowCall {
+  return { ...call, externalId: call.externalId ?? null, source: call.source ?? "manual" };
 }
 
 export function employeeList(settings: PayrollSettings) {

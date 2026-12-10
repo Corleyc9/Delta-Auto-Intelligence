@@ -28,7 +28,7 @@ export function parseAdjustments(raw: unknown, employeeId: string): { items: Adj
   return { items };
 }
 
-export function parseCalls(raw: unknown, weekStart: string, driverId: string, batchId: string): { calls: TowCall[] } | { error: string } {
+export function parseCalls(raw: unknown, weekStart: string, driverId: string, batchId: string, source: "sheet" | "manual" = "sheet"): { calls: TowCall[] } | { error: string } {
   if (!Array.isArray(raw)) return { error: "entries must be a list" };
   const calls: TowCall[] = [];
   for (const [index, entry] of raw.entries()) {
@@ -66,6 +66,8 @@ export function parseCalls(raw: unknown, weekStart: string, driverId: string, ba
       addonKind: row.addonKind === "weekday" || row.night === false ? "weekday" : row.addonKind === "night" || row.night === true ? "night" : "",
       addonAmount: numberOr(row.addonAmount ?? row.amount, 0) ?? 0,
       note: String(row.note || "").slice(0, 500),
+      externalId: row.callNumber || row.externalId ? String(row.callNumber || row.externalId) : null,
+      source,
     });
   }
   return { calls };

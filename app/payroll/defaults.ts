@@ -128,6 +128,7 @@ export function defaultSettings(): PayrollSettings {
     },
     manager: {
       name: "Service manager",
+      subtractPartsCost: false,
       brackets: [
         { min: 0, max: 17999.99, rate: 0 },
         { min: 20000, max: 24999.99, rate: 0.01 },

@@ -315,6 +315,18 @@ const TABLE_STATEMENTS = [
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS payroll_shop_financials (
+    week_start TEXT PRIMARY KEY,
+    end_date TEXT NOT NULL,
+    source TEXT NOT NULL,
+    profit_sales REAL NOT NULL,
+    parts_other REAL NOT NULL,
+    sublet REAL NOT NULL,
+    parts_cost REAL NOT NULL DEFAULT 0,
+    fees_cost REAL NOT NULL DEFAULT 0,
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    captured_at TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS payroll_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     settings_json TEXT NOT NULL,

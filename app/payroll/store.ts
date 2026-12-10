@@ -121,6 +121,67 @@ function asRecord(detail: unknown): Record<string, unknown> {
   return detail && typeof detail === "object" ? detail as Record<string, unknown> : { detail };
 }
 
+export type ShopFinancials = {
+  weekStart: string;
+  endDate: string;
+  source: string;
+  profitSales: number;
+  partsOther: number;
+  sublet: number;
+  partsCost: number;
+  feesCost: number;
+  capturedAt: string;
+};
+
+export async function readShopFinancials(db: Sql, weekStart: string): Promise<ShopFinancials | null> {
+  const row = await db.prepare(
+    `SELECT week_start, end_date, source, profit_sales, parts_other, sublet, parts_cost, fees_cost, captured_at
+     FROM payroll_shop_financials WHERE week_start = ?`,
+  ).bind(weekStart).first<Record<string, unknown>>();
+  if (!row) return null;
+  return {
+    weekStart: String(row.week_start),
+    endDate: String(row.end_date),
+    source: String(row.source),
+    profitSales: Number(row.profit_sales) || 0,
+    partsOther: Number(row.parts_other) || 0,
+    sublet: Number(row.sublet) || 0,
+    partsCost: Number(row.parts_cost) || 0,
+    feesCost: Number(row.fees_cost) || 0,
+    capturedAt: String(row.captured_at || ""),
+  };
+}
+
+export async function writeShopFinancials(db: Sql, figures: ShopFinancials & { categories?: unknown }) {
+  await db.prepare(
+    `INSERT INTO payroll_shop_financials
+      (week_start, end_date, source, profit_sales, parts_other, sublet, parts_cost, fees_cost, detail_json, captured_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(week_start) DO UPDATE SET
+      end_date = excluded.end_date, source = excluded.source, profit_sales = excluded.profit_sales,
+      parts_other = excluded.parts_other, sublet = excluded.sublet, parts_cost = excluded.parts_cost,
+      fees_cost = excluded.fees_cost, detail_json = excluded.detail_json, captured_at = excluded.captured_at`,
+  ).bind(
+    figures.weekStart, figures.endDate, figures.source, figures.profitSales, figures.partsOther, figures.sublet,
+    figures.partsCost, figures.feesCost, JSON.stringify(figures.categories ?? {}), figures.capturedAt,
+  ).run();
+}
+
+export async function mergeTowbookCalls(db: Sql, calls: TowCall[], actor: PayrollActor) {
+  const groups = new Map<string, TowCall[]>();
+  for (const call of calls) {
+    const key = `${call.weekStart}|${call.driverId}`;
+    groups.set(key, [...(groups.get(key) ?? []), call]);
+  }
+  for (const [key, incoming] of groups) {
+    const [weekStart, driverId] = key.split("|");
+    const existing = await readTows(db, weekStart, driverId);
+    const incomingIds = new Set(incoming.map((call) => call.externalId).filter(Boolean));
+    const kept = existing.filter((call) => call.source === "towbook" && call.externalId && !incomingIds.has(call.externalId));
+    await replaceBatch(db, weekStart, driverId, "towbook", [...kept, ...incoming], actor);
+  }
+}
+
 export function normalizeWeekStart(date: string, weekStartDay: number): string {
   return payWeekContaining(date, weekStartDay).start;
 }

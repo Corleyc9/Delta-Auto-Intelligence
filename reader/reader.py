@@ -44,6 +44,7 @@ from parsers.appointments import parse_appointments
 from parsers.ro_jobs import parse_ro_jobs, repairs_url
 from parsers.tech_board import parse_tech_board, unassigned_summary
 from parsers.vehicle import apply_vehicles, clean_vin, vehicle_from_text, vehicles_from_payloads
+from parsers.profit_summary import choose_manager_figures
 from parsers.tekmetric_label import (
     DEFAULT_TEKMETRIC_VERIFY_LABEL,
     is_repair_order_detail_url,
@@ -712,6 +713,91 @@ def extract_service_writers(page: Page) -> list[dict]:
             return []
         raise RuntimeError("The Realtime Service Writer table could not be read.")
     return writers
+
+
+def profit_figures_on_page(page: Page) -> dict | None:
+    """Read Profit Details totals if that table is showing, else End of Day Profit Summary."""
+    try:
+        return choose_manager_figures(all_tables(page))
+    except Exception as exc:
+        log(f"Profit summary could not be read: {exc}")
+        return None
+
+
+def read_profit_details_figures(context, start_date, end_date) -> dict | None:
+    """Open the favorited Profit Details report and read its totals row.
+
+    The workbook names this report. If it is not favorited, or the totals
+    row is not a table, the caller keeps the End of Day Profit Summary.
+    """
+    page = context.new_page()
+    try:
+        open_report_hub(page)
+        opened = False
+        for name in ("Profit Details",):
+            targets = page.get_by_text(name, exact=True)
+            for index in range(targets.count()):
+                if targets.nth(index).is_visible():
+                    targets.nth(index).click()
+                    page.wait_for_timeout(1500)
+                    opened = True
+                    break
+            if opened:
+                break
+        if not opened:
+            log("Profit Details totals skipped: favorite that report in Tekmetric.")
+            return None
+        select_custom_range(page, start_date, end_date)
+        page.wait_for_timeout(1200)
+        figures = profit_figures_on_page(page)
+        if figures and figures.get("source") == "profit_details":
+            return figures
+        log("Profit Details opened but its totals row was not readable. Using End of Day Profit Summary.")
+        return None
+    except Exception as exc:
+        log(f"Profit Details totals skipped: {exc}")
+        return None
+    finally:
+        if not page.is_closed():
+            page.close()
+
+
+def post_payroll_financials(config: Config, start_date, end_date, figures: dict | None) -> None:
+    """Best-effort. A payroll post must not roll back the shop snapshot."""
+    if not figures:
+        return
+    payload = {
+        "startDate": start_date.isoformat(),
+        "endDate": end_date.isoformat(),
+        "source": figures.get("source") or "end_of_day_profit_summary",
+        "profitSales": figures.get("profitSales") or 0,
+        "partsOther": figures.get("partsOther") or 0,
+        "sublet": figures.get("sublet") or 0,
+        "partsCost": figures.get("partsCost") or 0,
+        "feesCost": figures.get("feesCost") or 0,
+        "categories": figures.get("categories") or {},
+        "capturedAt": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        response = HTTP.post(
+            f"{config.dashboard_url}/api/payroll/shop-financials",
+            json=payload,
+            headers={
+                "x-reader-key": config.reader_api_key,
+                "OAI-Sites-Authorization": f"Bearer {config.sites_machine_token}",
+            },
+            timeout=30,
+        )
+        if not response.ok:
+            log(f"Payroll financials were not saved ({response.status_code}): {response.text.strip()[:300]}")
+        else:
+            log(
+                f"Payroll financials {payload['source']} {payload['startDate']}: "
+                f"profit ${payload['profitSales']:,.2f}, parts/other ${payload['partsOther']:,.2f}, "
+                f"sublet ${payload['sublet']:,.2f}"
+            )
+    except Exception as exc:
+        log(f"Payroll financials were not saved: {exc}")
 
 
 def post_snapshot(config: Config, payload: dict) -> None:
@@ -3667,6 +3753,66 @@ def sync_steer(context, config: Config) -> int:
             page.close()
 
 
+def _towbook_rows(page: Page) -> list[dict]:
+    tables = all_tables(page)
+    for rows in tables:
+        header_index = next((index for index, row in enumerate(rows) if any(cell.strip() for cell in row)), None)
+        if header_index is None:
+            continue
+        headers = [cell.strip() for cell in rows[header_index]]
+        if not any("call" in cell.lower() or "invoice" in cell.lower() or "driver" in cell.lower() for cell in headers):
+            continue
+        parsed = []
+        for row in rows[header_index + 1 :]:
+            if not any(cell.strip() for cell in row):
+                continue
+            parsed.append({headers[index]: row[index].strip() if index < len(row) else "" for index in range(len(headers))})
+        if parsed:
+            return parsed
+    return []
+
+
+def sync_towbook(page: Page, config: Config, start_date, end_date) -> None:
+    """Read a Towbook report the shop PC is already signed into. Never blocks Tekmetric sync."""
+    url = (getattr(config, "towbook_report_url", "") or "").strip()
+    if not getattr(config, "towbook_enabled", False) or not url:
+        return
+    report = page.context.new_page()
+    try:
+        report.goto(url, wait_until="domcontentloaded", timeout=60000)
+        report.wait_for_timeout(1500)
+        if report.locator("input[type='password']").count():
+            log("Towbook needs a sign-in in the shop PC Chrome profile. Payroll kept the last import.")
+            return
+        rows = _towbook_rows(report)
+        if not rows:
+            log("Towbook report opened but no call table was readable. Export the CSV from Reports and upload it on Payroll.")
+            return
+        response = HTTP.post(
+            f"{config.dashboard_url}/api/payroll/towbook",
+            json={
+                "startDate": start_date.isoformat(),
+                "endDate": end_date.isoformat(),
+                "rows": rows,
+                "capturedAt": datetime.now(timezone.utc).isoformat(),
+            },
+            headers={
+                "x-reader-key": config.reader_api_key,
+                "OAI-Sites-Authorization": f"Bearer {config.sites_machine_token}",
+            },
+            timeout=60,
+        )
+        if not response.ok:
+            log(f"Towbook import was not saved ({response.status_code}): {response.text.strip()[:300]}")
+        else:
+            log(f"Towbook import posted {len(rows)} report rows for {start_date.isoformat()}.")
+    except Exception as exc:
+        log(f"Towbook skipped: {exc}")
+    finally:
+        if not report.is_closed():
+            report.close()
+
+
 def sync_once(page: Page, config: Config) -> None:
     now = datetime.now(timezone.utc)
     local_date = now.astimezone(CENTRAL_TIME).date()
@@ -3680,6 +3826,10 @@ def sync_once(page: Page, config: Config) -> None:
     open_end_of_day(page)
     select_custom_range(page, week_start, week_end)
     weekly_financials = extract_end_of_day(page)
+    weekly_profit = profit_figures_on_page(page)
+    profit_details = read_profit_details_figures(page.context, week_start, week_end)
+    if profit_details:
+        weekly_profit = profit_details
     weekly_technicians, _technician_report_car_count = extract_technicians(
         page, week_start, week_end
     )
@@ -3695,6 +3845,7 @@ def sync_once(page: Page, config: Config) -> None:
     }
     post_snapshot(config, weekly_payload)
     post_service_writers(config, "weekly", week_start, week_end, weekly_writers)
+    post_payroll_financials(config, week_start, week_end, weekly_profit)
 
     # Use a separate tab for Today so changing the preset never disturbs the
     # manually configured Wednesday-through-Tuesday report in the main tab.
@@ -3730,6 +3881,10 @@ def sync_once(page: Page, config: Config) -> None:
         open_end_of_day(last_week_page)
         select_custom_range(last_week_page, last_week_start, last_week_end)
         last_week_financials = extract_end_of_day(last_week_page)
+        last_week_profit = profit_figures_on_page(last_week_page)
+        last_week_details = read_profit_details_figures(last_week_page.context, last_week_start, last_week_end)
+        if last_week_details:
+            last_week_profit = last_week_details
         last_week_technicians, _last_week_car_count = extract_technicians(
             last_week_page, last_week_start, last_week_end
         )
@@ -3747,8 +3902,10 @@ def sync_once(page: Page, config: Config) -> None:
         post_service_writers(
             config, "last_week", last_week_start, last_week_end, last_week_writers
         )
+        post_payroll_financials(config, last_week_start, last_week_end, last_week_profit)
     finally:
         last_week_page.close()
+    sync_towbook(page, config, week_start, week_end)
 
     log(
         f"Synced weekly sales ${weekly_financials['totalSales']:,.2f} and "

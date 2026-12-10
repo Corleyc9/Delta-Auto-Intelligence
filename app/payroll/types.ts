@@ -91,6 +91,11 @@ export type PayrollSettings = {
   manager: {
     name: string;
     brackets: ManagerBracket[];
+    /**
+     * Profit $ is already net of parts cost. Turn this on to also subtract
+     * Parts Cost + fees cost, matching workbook weeks that filled row 15.
+     */
+    subtractPartsCost: boolean;
   };
   drivers: DriverPlan[];
   /** Allowed flat add-on amounts from the tow sheet ($25, $50, $100, $150). 0 is always allowed. */

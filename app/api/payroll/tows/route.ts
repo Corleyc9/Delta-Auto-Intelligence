@@ -26,7 +26,7 @@ export async function POST(request: Request) {
   const week = await readWeek(guard.db, weekStart);
   const blocked = writeAllowed(week, Boolean(body.unlock));
   if (blocked) return Response.json({ error: blocked }, { status: 409 });
-  const parsed = parseCalls(body.entries, weekStart, driver.id, batchId);
+  const parsed = parseCalls(body.entries, weekStart, driver.id, batchId, "manual");
   if ("error" in parsed) return Response.json({ error: parsed.error }, { status: 400 });
   await replaceBatch(guard.db, weekStart, driver.id, batchId, parsed.calls, guard.actor);
   return Response.json({ ok: true, weekStart, entries: await readTows(guard.db, weekStart, driver.id) });

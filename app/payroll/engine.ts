@@ -95,6 +95,10 @@ export type TowCall = {
   addonKind: "" | "night" | "weekday";
   addonAmount: number;
   note: string;
+  /** Towbook call or invoice number. Re-importing the same number replaces the row. */
+  externalId?: string | null;
+  /** towbook imports, sheet entries from Cfo, or a manual UI row. */
+  source?: "towbook" | "sheet" | "manual";
 };
 
 export type TowCallPay = TowCall & {
@@ -326,7 +330,7 @@ export type WriterPayLine = {
 export type WeekPayroll = {
   techs: TechPayLine[];
   writers: { sales: number; commission: number; baseSalaries: number; pool: number; people: WriterPayLine[]; checks: PayrollCheck[] };
-  manager: { name: string; profitSales: number; partsOther: number; sublet: number; profit: number; bracketRate: number; rate: number; pay: number; checks: PayrollCheck[] };
+  manager: { name: string; profitSales: number; partsOther: number; sublet: number; profit: number; bracketRate: number; rate: number; pay: number; source: string; partsCost: number; checks: PayrollCheck[] };
   drivers: Array<{ id: string; name: string; percent: number; calls: TowCallPay[]; pay: number; checks: PayrollCheck[] }>;
   checks: PayrollCheck[];
   totalPay: number;
@@ -340,6 +344,7 @@ export function calculateWeek(input: {
   writerSales: Record<string, { amount: number; source: "tekmetric" | "manual" | "missing" }>;
   tows: TowCall[];
   today: string;
+  managerLive?: { profitSales: number; partsOther: number; sublet: number; partsCost: number; feesCost: number; source: string } | null;
 }): WeekPayroll {
   const { settings, week } = input;
   const checks: PayrollCheck[] = [];
@@ -434,9 +439,13 @@ export function calculateWeek(input: {
   }
   checks.push(...writerChecks);
 
-  const profitSales = week.manager.profitSales ?? 0;
-  const partsOther = week.manager.partsOther ?? 0;
-  const sublet = week.manager.sublet ?? 0;
+  const live = input.managerLive;
+  const profitSales = week.manager.profitSales ?? live?.profitSales ?? 0;
+  const partsFromLive = live
+    ? (settings.manager.subtractPartsCost ? (live.partsCost || 0) + (live.feesCost || 0) : live.partsOther)
+    : 0;
+  const partsOther = week.manager.partsOther ?? partsFromLive;
+  const sublet = week.manager.sublet ?? live?.sublet ?? 0;
   const profit = money(profitSales - partsOther - sublet);
   const bracket = settings.manager.brackets.find((item) => profit + 1e-9 >= item.min && (item.max == null || profit <= item.max + 1e-9));
   const bracketRate = bracket?.rate ?? 0;
@@ -444,14 +453,15 @@ export function calculateWeek(input: {
   if (!bracket) {
     managerChecks.push({ code: "no_bracket", severity: "warning", message: `Profit ${profit} is in a gap in the manager table (the sheet leaves $18,000–$19,999.99 blank). Rate used is 0% until you set one.` });
   }
-  if (week.manager.profitSales == null) {
-    managerChecks.push({ code: "manual_entry", severity: "warning", message: "Profit sales are not pulled from Tekmetric. Enter Profit Details: profit sales, parts/other, and sublet." });
+  if (week.manager.profitSales == null && !live) {
+    managerChecks.push({ code: "manual_entry", severity: "warning", message: "Profit sales are not in the Tekmetric snapshot yet. Enter them, or wait for the shop reader to post End of Day / Profit Details." });
   }
   const rate = week.manager.rateOverride ?? bracketRate;
   if (week.manager.rateOverride != null && Math.abs(week.manager.rateOverride - bracketRate) > 1e-9) {
     managerChecks.push({ code: "manager_rate", severity: "error", message: `Manager rate ${(rate * 100).toFixed(2)}% does not match the bracket ${(bracketRate * 100).toFixed(2)}%.` });
   }
   const managerPay = money(profit * rate);
+  const managerSource = week.manager.profitSales != null ? "manual" : live ? live.source : "missing";
   if (managerPay < 0) managerChecks.push({ code: "negative_pay", severity: "error", message: `Manager pay is ${managerPay}.` });
   checks.push(...managerChecks);
 
@@ -471,7 +481,7 @@ export function calculateWeek(input: {
   return {
     techs,
     writers: { sales: writerSalesTotal, commission, baseSalaries, pool, people, checks: writerChecks },
-    manager: { name: settings.manager.name, profitSales, partsOther, sublet, profit, bracketRate, rate, pay: managerPay, checks: managerChecks },
+    manager: { name: settings.manager.name, profitSales, partsOther, sublet, profit, bracketRate, rate, pay: managerPay, source: managerSource, partsCost: live?.partsCost ?? 0, checks: managerChecks },
     drivers,
     checks,
     totalPay,

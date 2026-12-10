@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { centralCalendarDay } from "../lib/calendar";
 import { defaultSettings } from "./defaults";
 import { calculateWeek, formatClock, parseClock, payWeekContaining, sheetMissingChecks, weekCsv, type TowCall } from "./engine";
+import { reconcileTows } from "./reconcile";
 import { overpaymentReport, towBacktest } from "./report";
 import historyJson from "./sheet-history.json";
 import { priorRatesFor } from "./service";
@@ -22,6 +23,7 @@ type Bundle = {
     shop: { grossProfit: number; totalSales: number } | null;
     notes: string[];
   };
+  financials: { profitSales: number; partsOther: number; sublet: number; partsCost: number; feesCost: number; source: string } | null;
   tows: TowCall[];
 };
 
@@ -67,6 +69,7 @@ export default function PayrollPanel(_props: { weekly?: unknown; lastWeek?: unkn
       writerSales: salesFrom(settings, week, bundle),
       tows: bundle.tows || [],
       today: centralCalendarDay(),
+      managerLive: bundle.financials,
     });
     const present = new Set((bundle.tows || []).map((call) => call.driverId));
     result.checks.push(...sheetMissingChecks({ settings, weekStart: range.start, today: centralCalendarDay(), driversWithEntries: present }));
@@ -202,9 +205,9 @@ function WeekView(props: {
     </article>
     <h3 className="payroll-section-title">Service manager</h3>
     <article className="payroll-wide-card">
-      <div className="payroll-card-title"><div><strong>{payroll.manager.name}</strong><span>Profit sales − parts/other − sublet. End of Day gross profit {props.gross == null ? "is not in this week's snapshot" : money.format(props.gross)} and is not the Profit Details number.</span></div><b>{money.format(payroll.manager.pay)}</b></div>
+      <div className="payroll-card-title"><div><strong>{payroll.manager.name}</strong><span>{payroll.manager.source === "missing" ? "Waiting for the shop reader" : payroll.manager.source === "manual" ? "Manual override" : `Tekmetric ${payroll.manager.source}`}. Profit sales {money.format(payroll.manager.profitSales)}, parts/other {money.format(payroll.manager.partsOther)}, sublet {money.format(payroll.manager.sublet)}. Parts cost on the report {money.format(payroll.manager.partsCost)}{settings.manager.subtractPartsCost ? " is subtracted" : " is not subtracted"}.</span></div><b>{money.format(payroll.manager.pay)}</b></div>
       <div className="payroll-input-grid">
-        <label>Profit sales<input disabled={props.locked} type="number" step="0.01" value={week.manager.profitSales ?? ""} onChange={(event) => patch({ ...week, manager: { ...week.manager, profitSales: event.target.value === "" ? null : Number(event.target.value) } })} /></label>
+        <label>Profit sales override<input disabled={props.locked} type="number" step="0.01" value={week.manager.profitSales ?? ""} placeholder="Tekmetric" onChange={(event) => patch({ ...week, manager: { ...week.manager, profitSales: event.target.value === "" ? null : Number(event.target.value) } })} /></label>
         <label>Parts / other<input disabled={props.locked} type="number" step="0.01" value={week.manager.partsOther ?? ""} onChange={(event) => patch({ ...week, manager: { ...week.manager, partsOther: event.target.value === "" ? null : Number(event.target.value) } })} /></label>
         <label>Sublet<input disabled={props.locked} type="number" step="0.01" value={week.manager.sublet ?? ""} onChange={(event) => patch({ ...week, manager: { ...week.manager, sublet: event.target.value === "" ? null : Number(event.target.value) } })} /></label>
       </div>
@@ -217,6 +220,7 @@ function WeekView(props: {
       <div className="payroll-result-row">{driver.calls.map((call) => <span key={call.id}>{call.entryDate} {call.minute == null ? "" : formatClock(call.minute)} {call.description || call.kind} <b>{money.format(call.pay)}</b> {call.onCall ? call.classReason : "business hours"}</span>)}</div>
       {!props.locked && <TowForm driverId={driver.id} week={props.range.start} onAdded={props.onReload} />}
     </article>)}
+    <TowbookBox week={props.range.start} flags={reconcileTows(props.payroll.drivers.flatMap((driver) => driver.calls), settings.drivers)} onImported={props.onReload} locked={props.locked} />
     <div className="payroll-warning">{props.notes.map((note) => <div key={note}>{note}</div>)}</div>
   </>;
 }
@@ -243,6 +247,27 @@ function sumKind(week: WeekState, id: string, kind: "cash_advance" | "reimbursem
 function setAdjustment(patch: (week: WeekState) => void, week: WeekState, id: string, kind: "pto" | "cash_advance" | "reimbursement" | "bonus", value: { hours?: number; amount?: number }) {
   const rest = week.adjustments.filter((item) => !(item.employeeId === id && item.kind === kind));
   patch({ ...week, adjustments: [...rest, { id: `${kind}-${id}`, employeeId: id, kind, amount: value.amount ?? 0, hours: value.hours ?? 0, tierHours: null, reason: "" }] });
+}
+
+function TowbookBox({ week, flags, onImported, locked }: { week: string; flags: ReturnType<typeof reconcileTows>; onImported: () => void; locked: boolean }) {
+  const [message, setMessage] = useState("");
+  async function upload(event: FormEvent) {
+    event.preventDefault();
+    const file = (event.currentTarget as HTMLFormElement).querySelector<HTMLInputElement>("input[type=file]")?.files?.[0];
+    if (!file) return;
+    const response = await fetch("/api/payroll/towbook", { method: "POST", headers: { "Content-Type": "text/csv" }, body: await file.text() });
+    const data = await response.json();
+    if (!response.ok) { setMessage(data.error || "Import failed"); return; }
+    setMessage(`Imported ${data.imported} calls.${(data.skipped || []).length ? ` Skipped: ${data.skipped.join("; ")}` : ""}`);
+    onImported();
+  }
+  return <article className="payroll-wide-card">
+    <h3 className="payroll-section-title">Towbook vs driver sheet · {week}</h3>
+    <p>Towbook calls pay themselves. The paper sheet, a photo sent to Cfo, or a row typed here is the check against Towbook.</p>
+    {!locked && <form onSubmit={upload} className="no-print"><label>Towbook CSV<input type="file" accept=".csv,text/csv" /></label><button type="submit">Import Towbook export</button></form>}
+    {message && <div className="payroll-warning">{message}</div>}
+    {flags.length === 0 ? <p>No sheet-versus-Towbook differences for this week.</p> : <div className="payroll-warning">{flags.map((flag) => <div key={`${flag.code}-${flag.message}`}>{flag.message}</div>)}</div>}
+  </article>;
 }
 
 function TowForm({ driverId, week, onAdded }: { driverId: string; week: string; onAdded: () => void }) {
@@ -364,6 +389,7 @@ function SettingsForm({ settings, onChange, onSave }: { settings: PayrollSetting
         <label>Business end<input value={formatClock(settings.businessHours.endMinute)} onChange={(event) => { const minute = parseClock(event.target.value); if (minute != null) patch({ businessHours: { ...settings.businessHours, endMinute: minute } }); }} /></label>
       </div>
       <label><input type="checkbox" checked={settings.holidayCountsAsOnCall} onChange={(event) => patch({ holidayCountsAsOnCall: event.target.checked })} /> Shop holidays count as on-call all day</label>
+      <label><input type="checkbox" checked={settings.manager.subtractPartsCost} onChange={(event) => patch({ manager: { ...settings.manager, subtractPartsCost: event.target.checked } })} /> Subtract Tekmetric parts cost and fees cost from manager profit</label>
     </article>
     <article className="payroll-wide-card">
       <h3 className="payroll-section-title">Shop holidays</h3>

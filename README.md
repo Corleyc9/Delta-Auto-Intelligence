@@ -369,9 +369,23 @@ The shop reader already stores these. Payroll reads them for the Wednesday start
 | --- | --- |
 | Technician billed hours | Technician Hours report, **Billed Time** |
 | Writer sales | Realtime Service Writer, **Posted** column |
-| End of Day gross profit | Shown only as a hint. It is not manager profit. |
-| Profit sales, parts/other, sublet | Not stored. Type them. The sheet’s source is Financial Reports → Profit Details. Profit dollars = profit sales − parts/other (the unlabeled row, when present) − sublet. |
-| Tow calls | Not in Tekmetric. The reader skips the “Towing Josh” writer. Towbook is not connected. Enter calls or send the paper sheet to Cfo. |
+| Manager profit sales | End of Day **Profit Summary**, Total row, **Profit $**. If Financial Reports → **Profit Details** is favorited and its totals row is readable, that totals **GP $** is used instead. |
+| Manager sublet | Profit Summary Sublet row, **Net Sales** (or the Profit Details totals **Sublet** column). |
+| Manager parts/other | Profit Summary Fees/Other row, **Cost**. Parts **Cost** is stored and shown. It is subtracted only when Settings → “Subtract Tekmetric parts cost and fees cost” is on, because Profit $ is already net of parts cost and the recent workbook weeks leave row 15 blank. |
+| Tow calls | Towbook, not Tekmetric. The reader skips the “Towing Josh” writer. |
+
+A typed manager amount replaces the Tekmetric figure for that week. Clearing the override uses the snapshot again.
+
+### Towbook
+
+Towbook does not let a shop create its own API key. API access is turned on by Towbook support (`support@towbook.com`). This repo does not call that private API. Two paths are wired, and both use the same column mapper:
+
+1. **CSV upload (works with no credentials).** In Towbook go to **Reports**, run the call / accounting export or the invoice export for the pay week, and export CSV. On Payroll, use **Import Towbook export**. One row per call or one row per invoice line both work. Recognized headers include `Call #` / `Invoice #`, `Driver`, `Dispatch Date`, `Dispatch Time`, `Invoice Total`, `Tax`, and line columns `Rate Item`, `Price`, `Quantity`. Storage, fuel, tax, and admin lines are excluded from the commission base. The same call or invoice number replaces the previous import instead of adding a duplicate.
+2. **Shop PC reader (optional).** Sign into Towbook once in the reader’s Chrome profile. In `reader-config.json` set `towbook_enabled` to `true` and `towbook_report_url` to the report page. On each full sync the reader reads the HTML table and posts it. If Towbook asks for a password, the reader logs that and leaves the last import in place. It does not stop the Tekmetric sync. Reinstall the reader ZIP from the dashboard after this build so the shop PC actually runs it.
+
+Imported calls are classified as on-call or business hours from the dispatch time, then paid at the driver’s percent. The paper sheet (a photo in Requests, or a row typed on the week) is the reconciliation. Payroll flags a call on the sheet with no Towbook match, a Towbook call missing from the sheet, and a no-call night on a date Towbook shows calls.
+
+`POST /api/payroll/towbook` accepts the shop reader (`x-reader-key`), Cfo (`Authorization: Bearer $PAYROLL_BOT_KEY`), or a dashboard session. Body is `{ "rows": [ { "Call #": "9001", "Driver": "Josh", ... } ] }` or `{ "csv": "..." }`, or the raw CSV with `Content-Type: text/csv`.
 
 ### Pay rules
 
@@ -478,6 +492,7 @@ The shop owns `deltaintelligence.cc`. Merging this PR does not change DNS or the
 1. Keep the existing D1 database and R2 bucket. Bind them as `DB` and `BUCKET`. Do not drop live tables; `ensureSchema` only adds missing tables/columns.
 2. Set Worker secrets by name (values stay in Cloudflare, never in git):
    `DASHBOARD_PASSWORD`, `DASHBOARD_SESSION_SECRET`, `TECH_SCHEDULE_PIN`, `PAYROLL_BOT_KEY`, `PAYROLL_CFO_WEBHOOK_URL`, `PAYROLL_CFO_WEBHOOK_SECRET`, `READER_API_KEY`, `SITES_MACHINE_TOKEN`, `AI_ENCRYPTION_KEY`, `TEKMETRIC_WEBHOOK_PATH_TOKEN`, `TEKMETRIC_WEBHOOK_SECRET`, `BAYSCAN_DEVICE_KEY`.
+   Towbook has no Worker secret until Towbook support issues an API user. Until then, use the CSV import or `towbook_report_url` on the shop PC.
    Example: `npx wrangler secret put DASHBOARD_PASSWORD` (repeat for each name).
 3. Deploy this build to the Worker that already serves `deltaintelligence.cc` (or attach the custom domain after deploy). Confirm the dashboard login still uses user `delta`.
 4. On the shop PC, download the new reader ZIP from the live dashboard. The hash next to Download must match **Reader build**. Run `install-reader.ps1`, then `register-scheduled-task.ps1` as the interactive Windows user.

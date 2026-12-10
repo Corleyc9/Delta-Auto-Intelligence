@@ -14,7 +14,9 @@ import {
   sheetMissingChecks,
   writeAllowed,
 } from "../app/payroll/engine.ts";
+import { reconcileTows } from "../app/payroll/reconcile.ts";
 import { earnedRatesBefore, overpaymentReport, towBacktest } from "../app/payroll/report.ts";
+import { parseCsv, towbookCalls } from "../app/payroll/towbook.ts";
 import { emptyWeekState } from "../app/payroll/types.ts";
 
 const history = JSON.parse(readFileSync(new URL("../app/payroll/sheet-history.json", import.meta.url), "utf8"));
@@ -191,6 +193,29 @@ test("locked weeks and tow batches", () => {
   const second = replaceTowBatch(first, "sheet-1", "josh", [call({ id: "b", batchId: "sheet-1", description: "two", commissionOverride: 12 })]);
   assert.equal(second.length, 1);
   assert.equal(second[0].description, "two");
+});
+
+test("Towbook rows become on-call commission calls and reconcile against the sheet", () => {
+  const csv = [
+    "Call #,Driver,Dispatch Date,Dispatch Time,Reason,Invoice Total,Tax,Rate Item,Price,Quantity",
+    "9001,Josh,12/04/2026,7:30 PM,Smith,250.00,10.00,Tow,200.00,1",
+    "9001,Josh,12/04/2026,7:30 PM,Smith,250.00,10.00,Storage,40.00,1",
+    "9002,Zoe,12/05/2026,10:00 AM,Jones,180.00,0,Hook,180.00,1",
+  ].join("\n");
+  const imported = towbookCalls(parseCsv(csv), settings, (date) => date);
+  assert.equal(imported.calls.length, 2);
+  const josh = imported.calls.find((call) => call.driverId === "josh");
+  assert.equal(josh.externalId, "9001");
+  assert.equal(josh.minute, 19 * 60 + 30);
+  assert.equal(josh.excluded.storage, 40);
+  assert.equal(josh.excluded.tax, 10);
+  assert.equal(josh.lines[0].category, "tow");
+  const sheet = call({ id: "sheet", source: "sheet", entryDate: "2026-12-04", ticketTotal: 250, description: "Smith", externalId: "9001" });
+  const quiet = call({ id: "quiet", kind: "no_call_night", source: "sheet", entryDate: "2026-12-04", minute: null, driverId: "josh" });
+  const flags = reconcileTows([sheet, quiet, ...imported.calls], settings.drivers);
+  assert.equal(flags.filter((flag) => flag.code === "sheet_only").length, 0);
+  assert.ok(flags.some((flag) => flag.code === "towbook_only" && flag.driverName === "Zoe"));
+  assert.ok(flags.some((flag) => flag.code === "no_call_with_calls"));
 });
 
 test("prior PTO rates are earned tiers from earlier sheet weeks", () => {
