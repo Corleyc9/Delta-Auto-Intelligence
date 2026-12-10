@@ -13,16 +13,19 @@ is on the page.
 
 Mapping (also documented in the README):
 
-- profitSales = Total Profit $ (or a Profit Details totals GP $).
-  On 12/11 the workbook's profit sales were $20,832.98 against about
-  $41,521 of writer Posted sales, which is profit-sized, not top-line sales.
+- profitSales is profit before fees. Each Profit $ cell is that row's
+  Net Sales minus Cost, and the Total row adds Labor + Parts + Sublet + Fees.
+  Fees cost is already inside the Fees row's Profit $, so it is already
+  netted out of Total. Pre-fee profit is the sum of Profit $ on every
+  category except Fees/Other (Total Profit $ minus the Fees row's Profit $).
+  Adding only the fees cost would leave fee sales in the number, so we do
+  not do that when the Fees Profit $ row is present. Fees are never
+  subtracted again.
 - sublet = the Sublet row's Net Sales (fallback: Sublet cost, or a
   Profit Details "Sublet" total). The sheet's sublet cells are hundreds
   to a couple thousand, which is sublet billed, not the thin sublet profit.
-- partsOther = the Fees/Other row's Cost. Parts Cost is stored beside it
-  and is not subtracted by default: Profit $ is already net of parts cost,
-  and the recent workbook weeks leave row 15 blank. Payroll can turn on
-  "subtract parts cost" to use Parts Cost + Fees Cost as parts/other.
+- partsOther stays 0 from this feed. Parts Cost is stored for the optional
+  "subtract parts cost" setting, which defaults off and never includes fees.
 """
 
 from __future__ import annotations
@@ -153,9 +156,29 @@ def parse_profit_details_totals(tables: list[list[list[str]]]) -> dict | None:
     return None
 
 
+def pre_fee_profit(categories: dict) -> float:
+    """Profit before the Fees/Other row.
+
+    Category Profit $ is Net Sales minus Cost. Total Profit $ adds those
+    rows, so fees are already netted out of the total. Summing the non-fee
+    rows removes the whole fees line. If the table only has a Total and a
+    Fees cost, add that cost back onto Total Profit $.
+    """
+    others = [row for name, row in categories.items() if name not in {"fees", "total"} and isinstance(row, dict)]
+    fees = categories.get("fees") or {}
+    total = categories.get("total") or {}
+    other_profit = sum(float(row.get("profit") or 0.0) for row in others)
+    if other_profit:
+        return other_profit
+    total_profit = float(total.get("profit") or 0.0)
+    fees_profit = float(fees.get("profit") or 0.0)
+    if fees_profit:
+        return total_profit - fees_profit
+    return total_profit + float(fees.get("cost") or 0.0)
+
+
 def manager_figures(parsed: dict) -> dict:
     categories = parsed.get("categories") or {}
-    total = categories.get("total") or {}
     sublet = categories.get("sublet") or {}
     fees = categories.get("fees") or {}
     parts = categories.get("parts") or {}
@@ -164,8 +187,8 @@ def manager_figures(parsed: dict) -> dict:
         sublet_amount = sublet.get("cost") or 0.0
     return {
         "source": parsed.get("layout") or "end_of_day_profit_summary",
-        "profitSales": round(float(total.get("profit") or 0.0), 2),
-        "partsOther": round(float(fees.get("cost") or 0.0), 2),
+        "profitSales": round(pre_fee_profit(categories), 2),
+        "partsOther": 0.0,
         "sublet": round(float(sublet_amount), 2),
         "partsCost": round(float(parts.get("cost") or 0.0), 2),
         "feesCost": round(float(fees.get("cost") or 0.0), 2),
@@ -174,11 +197,11 @@ def manager_figures(parsed: dict) -> dict:
 
 
 def choose_manager_figures(tables: list[list[list[str]]]) -> dict | None:
-    """Prefer a Profit Details totals row. Fall back to End of Day Profit Summary."""
-    details = parse_profit_details_totals(tables)
-    if details:
-        return manager_figures(details)
+    """End of Day Profit Summary wins. Profit Details is only a fallback."""
     summary = parse_end_of_day_summary(tables)
     if summary:
         return manager_figures(summary)
+    details = parse_profit_details_totals(tables)
+    if details:
+        return manager_figures(details)
     return None

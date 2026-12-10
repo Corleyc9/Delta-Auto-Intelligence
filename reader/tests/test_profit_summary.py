@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from parsers.profit_summary import choose_manager_figures, parse_end_of_day_summary
+from parsers.profit_summary import choose_manager_figures, parse_end_of_day_summary, pre_fee_profit
 
 
 EOD = [[
@@ -31,22 +31,33 @@ class ProfitSummaryTests(unittest.TestCase):
         figures = choose_manager_figures(EOD)
         assert figures is not None
         self.assertEqual(figures["source"], "end_of_day_profit_summary")
-        self.assertEqual(figures["profitSales"], 31185.12)
+        self.assertEqual(figures["profitSales"], 31025.12)
         self.assertEqual(figures["sublet"], 525.12)
-        self.assertEqual(figures["partsOther"], 40.0)
+        self.assertEqual(figures["partsOther"], 0.0)
+        self.assertEqual(figures["feesCost"], 40.0)
         self.assertEqual(figures["partsCost"], 9100.0)
         parsed = parse_end_of_day_summary(EOD)
         assert parsed is not None
         self.assertEqual(parsed["categories"]["labor"]["netSales"], 22000.0)
 
-    def test_profit_details_totals_win_over_end_of_day(self) -> None:
+    def test_end_of_day_wins_when_profit_details_is_also_present(self) -> None:
         figures = choose_manager_figures(DETAILS + EOD)
+        assert figures is not None
+        self.assertEqual(figures["source"], "end_of_day_profit_summary")
+        self.assertEqual(figures["profitSales"], 31025.12)
+
+    def test_profit_details_is_only_a_fallback(self) -> None:
+        figures = choose_manager_figures(DETAILS)
         assert figures is not None
         self.assertEqual(figures["source"], "profit_details")
         self.assertEqual(figures["profitSales"], 11200.0)
-        self.assertEqual(figures["sublet"], 525.12)
-        self.assertEqual(figures["partsCost"], 9100.0)
         self.assertEqual(figures["partsOther"], 0.0)
+
+    def test_total_only_adds_fees_cost_back(self) -> None:
+        self.assertEqual(pre_fee_profit({
+            "total": {"profit": 1000.0},
+            "fees": {"cost": 50.0, "profit": 0.0},
+        }), 1050.0)
 
     def test_empty_tables(self) -> None:
         self.assertIsNone(choose_manager_figures([[["Name", "Hours"]]]))

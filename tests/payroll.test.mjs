@@ -14,9 +14,11 @@ import {
   sheetMissingChecks,
   writeAllowed,
 } from "../app/payroll/engine.ts";
+import { pinAttempt, payrollSessionValid, payrollSessionCookie, verifyPin } from "../app/payroll/pin.ts";
+import { rowsFromXlsx } from "../app/payroll/xlsx.ts";
+import { callAnalysisCalls, parseCsv, towbookCalls } from "../app/payroll/towbook.ts";
 import { reconcileTows } from "../app/payroll/reconcile.ts";
 import { earnedRatesBefore, overpaymentReport, towBacktest } from "../app/payroll/report.ts";
-import { parseCsv, towbookCalls } from "../app/payroll/towbook.ts";
 import { emptyWeekState } from "../app/payroll/types.ts";
 
 const history = JSON.parse(readFileSync(new URL("../app/payroll/sheet-history.json", import.meta.url), "utf8"));
@@ -216,6 +218,54 @@ test("Towbook rows become on-call commission calls and reconcile against the she
   assert.equal(flags.filter((flag) => flag.code === "sheet_only").length, 0);
   assert.ok(flags.some((flag) => flag.code === "towbook_only" && flag.driverName === "Zoe"));
   assert.ok(flags.some((flag) => flag.code === "no_call_with_calls"));
+});
+
+test("fees are not subtracted and parts cost stays optional", () => {
+  const live = { profitSales: 31025.12, partsOther: 40, sublet: 525.12, partsCost: 9100, feesCost: 40, source: "end_of_day_profit_summary" };
+  const plain = calculateWeek({ settings, week: emptyWeekState(), hours: {}, priorRates: {}, writerSales: {}, tows: [], today: "2026-12-10", managerLive: live });
+  assert.equal(plain.manager.partsOther, 0);
+  assert.equal(plain.manager.profit, money(31025.12 - 525.12));
+  const withParts = calculateWeek({
+    settings: { ...settings, manager: { ...settings.manager, subtractPartsCost: true } },
+    week: emptyWeekState(), hours: {}, priorRates: {}, writerSales: {}, tows: [], today: "2026-12-10", managerLive: live,
+  });
+  assert.equal(withParts.manager.partsOther, 9100);
+});
+
+test("Call Analysis xlsx pays Zoe on the towing subtotal only", async () => {
+  const bytes = new Uint8Array(readFileSync(new URL("./fixtures/call-analysis.xlsx", import.meta.url)));
+  const rows = rowsFromXlsx(bytes);
+  const imported = callAnalysisCalls(rows, settings, (date) => date);
+  assert.deepEqual(imported.skipped, ["3512: not completed"]);
+  assert.equal(imported.calls.length, 1);
+  const zoe = imported.calls[0];
+  assert.equal(zoe.externalId, "3511");
+  assert.equal(zoe.driverId, "zoe");
+  assert.equal(zoe.entryDate, "2026-11-30");
+  assert.equal(zoe.minute, 18 * 60 + 29);
+  const paid = payTowCall(zoe, settings.drivers.find((driver) => driver.id === "zoe"), settings);
+  assert.equal(paid.onCall, true);
+  assert.equal(paid.base, 228.35);
+  assert.equal(paid.commission, 68.51);
+  const dumped = JSON.stringify(imported.calls);
+  assert.equal(dumped.includes("1SYNTHETICVIN0001"), false);
+  assert.equal(dumped.includes("secret customer note"), false);
+  assert.equal(dumped.includes("100 Main St"), false);
+});
+
+test("payroll PIN compare and lockout", async () => {
+  assert.equal(verifyPin("1234", "1234"), true);
+  assert.equal(verifyPin("1235", "1234"), false);
+  assert.equal(verifyPin("abcd", "1234"), false);
+  let state = { failures: 0, lockedUntil: 0 };
+  for (let attempt = 0; attempt < 4; attempt += 1) state = pinAttempt(state, 1_000, false).state;
+  const locked = pinAttempt(state, 1_000, false);
+  assert.equal(locked.state.lockedUntil, 1_000 + 15 * 60 * 1000);
+  assert.equal(pinAttempt(locked.state, locked.state.lockedUntil - 1, true).status, "locked");
+  const cookie = await payrollSessionCookie("1234", 1_000);
+  const header = cookie.split(";")[0];
+  assert.equal(await payrollSessionValid(header, "1234", 1_000), true);
+  assert.equal(await payrollSessionValid(header, "9999", 1_000), false);
 });
 
 test("prior PTO rates are earned tiers from earlier sheet weeks", () => {

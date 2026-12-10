@@ -13,7 +13,7 @@ This repository does **not** publish to `deltaintelligence.cc`. Domain cutover i
 - **Object storage:** Cloudflare R2 through logical binding `BUCKET` (lot-walk videos and schedule screenshots). Runtime also accepts a legacy `delta_auto_lot_walks` binding name if an older Worker still uses it.
 - **Shop reader:** Python 3 + Playwright Chromium, persistent visible Chrome profile under `%LOCALAPPDATA%\DeltaAutoReader`
 - **Tekmetric webhooks:** authenticated `POST /api/webhooks/tekmetric` (optional unguessable path token) for Custom Integration live events
-- **Auth:** shared dashboard user `delta` (this is the manager login, including payroll); tech PIN sessions stay on `/tech`; Cfo calls payroll with `Authorization: Bearer $PAYROLL_BOT_KEY`; reader posts with `x-reader-key`
+- **Auth:** shared dashboard user `delta`; payroll then asks for `PAYROLL_PIN`; tech PIN sessions stay on `/tech`; Cfo calls payroll with `Authorization: Bearer $PAYROLL_BOT_KEY`; reader posts with `x-reader-key`
 
 Tekmetric shop URLs are shop **4326**. Do not invent new shop IDs, pay tables, or target numbers.
 
@@ -50,6 +50,7 @@ Configure these on the Worker. Never commit values.
 | `DASHBOARD_PASSWORD` | Shared login for user `delta` |
 | `TECH_SCHEDULE_PIN` | Optional override for the shop schedule PIN (username `tech`). Leave unset and set the PIN on the Tech Board instead. Never commit the value. |
 | `DASHBOARD_SESSION_SECRET` | Signs `delta_dashboard_session` (falls back to the dashboard password if unset) |
+| `PAYROLL_PIN` | 4–8 digit PIN for the payroll screen after the dashboard login. `npx wrangler secret put PAYROLL_PIN`. Never commit or log it. Cfo and the shop reader do not use it. |
 | `PAYROLL_BOT_KEY` | Bearer key for Cfo’s payroll API. `openssl rand -hex 32`, then `npx wrangler secret put PAYROLL_BOT_KEY`. Never commit it. |
 | `PAYROLL_CFO_WEBHOOK_URL` | Where a new payroll request is POSTed. A plain variable is fine. |
 | `PAYROLL_CFO_WEBHOOK_SECRET` | HMAC-SHA256 secret for `X-Payroll-Signature`. Store it as a Worker secret. |
@@ -369,9 +370,9 @@ The shop reader already stores these. Payroll reads them for the Wednesday start
 | --- | --- |
 | Technician billed hours | Technician Hours report, **Billed Time** |
 | Writer sales | Realtime Service Writer, **Posted** column |
-| Manager profit sales | End of Day **Profit Summary**, Total row, **Profit $**. If Financial Reports → **Profit Details** is favorited and its totals row is readable, that totals **GP $** is used instead. |
-| Manager sublet | Profit Summary Sublet row, **Net Sales** (or the Profit Details totals **Sublet** column). |
-| Manager parts/other | Profit Summary Fees/Other row, **Cost**. Parts **Cost** is stored and shown. It is subtracted only when Settings → “Subtract Tekmetric parts cost and fees cost” is on, because Profit $ is already net of parts cost and the recent workbook weeks leave row 15 blank. |
+| Manager profit sales | End of Day **Profit Summary**, profit **before fees**. Each row’s **Profit $** is Net Sales minus Cost, and the Total row adds Labor + Parts + Sublet + Fees, so fees are already inside Total. Payroll stores the sum of Profit $ on every category except Fees/Other (Total Profit $ minus the Fees row’s Profit $). Fees cost is never subtracted again. **Profit Details** is used only when that End of Day table cannot be read. |
+| Manager sublet | Profit Summary Sublet row, **Net Sales** (or the Profit Details totals **Sublet** column when End of Day could not be read). |
+| Manager parts/other | Not taken from fees. Parts **Cost** is stored and shown. It is subtracted only when Settings → “Subtract Tekmetric parts cost” is on. That switch defaults off. No setting subtracts fees. |
 | Tow calls | Towbook, not Tekmetric. The reader skips the “Towing Josh” writer. |
 
 A typed manager amount replaces the Tekmetric figure for that week. Clearing the override uses the snapshot again.
@@ -380,12 +381,18 @@ A typed manager amount replaces the Tekmetric figure for that week. Clearing the
 
 Towbook does not let a shop create its own API key. API access is turned on by Towbook support (`support@towbook.com`). This repo does not call that private API. Two paths are wired, and both use the same column mapper:
 
-1. **CSV upload (works with no credentials).** In Towbook go to **Reports**, run the call / accounting export or the invoice export for the pay week, and export CSV. On Payroll, use **Import Towbook export**. One row per call or one row per invoice line both work. Recognized headers include `Call #` / `Invoice #`, `Driver`, `Dispatch Date`, `Dispatch Time`, `Invoice Total`, `Tax`, and line columns `Rate Item`, `Price`, `Quantity`. Storage, fuel, tax, and admin lines are excluded from the commission base. The same call or invoice number replaces the previous import instead of adding a duplicate.
+1. **Call Analysis export (the one the shop uses).** In Towbook open **Reports → Dispatching Reports → Call Analysis → Export to Excel**. The file is `CallAnalysis.xlsx`. Payroll also accepts that sheet saved as CSV. Sheet `Export`: row 1 is the company, row 2 is the export time, row 3 is the headers, and calls start on row 4. The importer keys on **Call Number** (Invoice Number if the call number is blank), uses **Dispatched** for on-call classification (**Received** if Dispatched is blank), and sets the commission base to **Towing Services Sub Total + Recovery Sub Total**. Every Storage* column, **Parts Sub Total**, and **Tax** stay out of the base. Rows whose **Status** is not Completed are listed as “not completed” and are not paid. Notes, VIN, and address columns are not stored. Fuel surcharge and admin fee are not separate columns on this export. If either is buried inside Towing Services Sub Total, the commission base is high until someone enters that call from the invoice detail or types a direct commission. Drivers in the file look like `Josh Hardin` and `ZOE WHITE`; matching is the first name or the full name, ignoring case. Re-importing the same call number replaces the row.
 2. **Shop PC reader (optional).** Sign into Towbook once in the reader’s Chrome profile. In `reader-config.json` set `towbook_enabled` to `true` and `towbook_report_url` to the report page. On each full sync the reader reads the HTML table and posts it. If Towbook asks for a password, the reader logs that and leaves the last import in place. It does not stop the Tekmetric sync. Reinstall the reader ZIP from the dashboard after this build so the shop PC actually runs it.
 
 Imported calls are classified as on-call or business hours from the dispatch time, then paid at the driver’s percent. The paper sheet (a photo in Requests, or a row typed on the week) is the reconciliation. Payroll flags a call on the sheet with no Towbook match, a Towbook call missing from the sheet, and a no-call night on a date Towbook shows calls.
 
-`POST /api/payroll/towbook` accepts the shop reader (`x-reader-key`), Cfo (`Authorization: Bearer $PAYROLL_BOT_KEY`), or a dashboard session. Body is `{ "rows": [ { "Call #": "9001", "Driver": "Josh", ... } ] }` or `{ "csv": "..." }`, or the raw CSV with `Content-Type: text/csv`.
+`POST /api/payroll/towbook` accepts the shop reader (`x-reader-key`), Cfo (`Authorization: Bearer $PAYROLL_BOT_KEY`), or a dashboard session that has also entered the payroll PIN. Body is the `.xlsx` file (`Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`), raw CSV (`text/csv`), `{ "csv": "..." }`, or `{ "rows": [ ... ] }`. The reader key and the Cfo bearer token do not need the PIN. A dashboard login does.
+
+### Payroll PIN
+
+Opening `/payroll`, and every payroll API called with the dashboard session (including the Towbook upload), asks for `PAYROLL_PIN` after the normal `delta` login. Set it with `npx wrangler secret put PAYROLL_PIN`. Use 4 to 8 digits. It is not stored in the repo and it is not written to logs. Until the secret is set, the page says **Payroll PIN not set up** and the APIs answer 503.
+
+The entry screen is a numeric keypad. A correct PIN sets `delta_payroll_session`, an HttpOnly Secure SameSite=Strict cookie signed with the PIN, for 12 hours. **Lock payroll** clears it. Five wrong tries lock entry for 15 minutes. Cfo (`Authorization: Bearer $PAYROLL_BOT_KEY`) and the shop reader (`x-reader-key`) are not asked for the PIN.
 
 ### Pay rules
 
@@ -491,7 +498,7 @@ The shop owns `deltaintelligence.cc`. Merging this PR does not change DNS or the
 
 1. Keep the existing D1 database and R2 bucket. Bind them as `DB` and `BUCKET`. Do not drop live tables; `ensureSchema` only adds missing tables/columns.
 2. Set Worker secrets by name (values stay in Cloudflare, never in git):
-   `DASHBOARD_PASSWORD`, `DASHBOARD_SESSION_SECRET`, `TECH_SCHEDULE_PIN`, `PAYROLL_BOT_KEY`, `PAYROLL_CFO_WEBHOOK_URL`, `PAYROLL_CFO_WEBHOOK_SECRET`, `READER_API_KEY`, `SITES_MACHINE_TOKEN`, `AI_ENCRYPTION_KEY`, `TEKMETRIC_WEBHOOK_PATH_TOKEN`, `TEKMETRIC_WEBHOOK_SECRET`, `BAYSCAN_DEVICE_KEY`.
+   `DASHBOARD_PASSWORD`, `DASHBOARD_SESSION_SECRET`, `TECH_SCHEDULE_PIN`, `PAYROLL_PIN`, `PAYROLL_BOT_KEY`, `PAYROLL_CFO_WEBHOOK_URL`, `PAYROLL_CFO_WEBHOOK_SECRET`, `READER_API_KEY`, `SITES_MACHINE_TOKEN`, `AI_ENCRYPTION_KEY`, `TEKMETRIC_WEBHOOK_PATH_TOKEN`, `TEKMETRIC_WEBHOOK_SECRET`, `BAYSCAN_DEVICE_KEY`.
    Towbook has no Worker secret until Towbook support issues an API user. Until then, use the CSV import or `towbook_report_url` on the shop PC.
    Example: `npx wrangler secret put DASHBOARD_PASSWORD` (repeat for each name).
 3. Deploy this build to the Worker that already serves `deltaintelligence.cc` (or attach the custom domain after deploy). Confirm the dashboard login still uses user `delta`.

@@ -165,6 +165,77 @@ export function towbookCalls(rows: TowbookRow[], settings: PayrollSettings, week
   return { calls, skipped };
 }
 
+function callAnalysisWhen(value: string): { date: string; minute: number | null } | null {
+  const text = value.trim();
+  if (!text) return null;
+  const wall = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})/.exec(text);
+  if (wall) return { date: `${wall[1]}-${wall[2]}-${wall[3]}`, minute: Number(wall[4]) * 60 + Number(wall[5]) };
+  const serial = Number(text);
+  if (Number.isFinite(serial) && serial > 20000) {
+    const utc = Date.UTC(1899, 11, 30) + Math.round(serial * 86400000);
+    const stamp = new Date(utc);
+    return { date: stamp.toISOString().slice(0, 10), minute: stamp.getUTCHours() * 60 + stamp.getUTCMinutes() };
+  }
+  return parseWhen(text, "", text);
+}
+
+/** Towbook Reports → Dispatching Reports → Call Analysis → Export to Excel. */
+export function callAnalysisCalls(rows: TowbookRow[], settings: PayrollSettings, weekStartFor: (date: string) => string): TowbookImport & { skipped: string[] } {
+  const calls: TowCall[] = [];
+  const skipped: string[] = [];
+  for (const row of rows) {
+    const callNumber = pick(row, ["call number"]) || pick(row, ["invoice number"]);
+    const status = pick(row, ["status"]);
+    if (status && status.toLowerCase() !== "completed") {
+      skipped.push(`${callNumber || "row"}: not completed`);
+      continue;
+    }
+    const when = callAnalysisWhen(pick(row, ["dispatched"]) || pick(row, ["received"]));
+    if (!callNumber || !when?.date) {
+      skipped.push(`${callNumber || "row"}: missing call number or dispatch time`);
+      continue;
+    }
+    const driver = findPerson(settings.drivers, pick(row, ["driver"]));
+    if (!driver) {
+      skipped.push(`${callNumber}: driver “${pick(row, ["driver"]) || "blank"}” is not on the payroll list`);
+      continue;
+    }
+    const towing = parseMoney(pick(row, ["towing services sub total"])) ?? 0;
+    const recovery = parseMoney(pick(row, ["recovery sub total"])) ?? 0;
+    const storage = ["storage fees sub total", "storage notification fees sub total", "storage adminstration fees sub total"]
+      .reduce((sum, key) => sum + (parseMoney(pick(row, [key])) ?? 0), 0);
+    const parts = parseMoney(pick(row, ["parts sub total"])) ?? 0;
+    const tax = parseMoney(pick(row, ["tax"])) ?? 0;
+    const reason = pick(row, ["reason"]);
+    calls.push({
+      id: `towbook-${callNumber}`,
+      weekStart: weekStartFor(when.date),
+      driverId: driver.id,
+      batchId: "towbook",
+      kind: "call",
+      entryDate: when.date,
+      minute: when.minute,
+      description: reason,
+      ticketTotal: towing + recovery + storage + parts + tax,
+      excluded: { storage, tax, parts },
+      lines: [],
+      commissionOverride: null,
+      hoursClass: "auto",
+      addonKind: "",
+      addonAmount: 0,
+      note: "",
+      externalId: callNumber,
+      source: "towbook",
+    });
+  }
+  return { calls, skipped };
+}
+
+export function isCallAnalysis(rows: TowbookRow[]): boolean {
+  const keys = new Set(rows.flatMap((row) => Object.keys(row).map((key) => key.trim().toLowerCase())));
+  return keys.has("call number") && keys.has("towing services sub total");
+}
+
 export function parseCsv(text: string): TowbookRow[] {
   const rows: string[][] = [];
   let cell = "";
@@ -187,8 +258,9 @@ export function parseCsv(text: string): TowbookRow[] {
   }
   if (cell || row.length) { row.push(cell); if (row.some((value) => value.trim())) rows.push(row); }
   if (rows.length < 2) return [];
-  const headers = rows[0].map((header) => header.trim());
-  return rows.slice(1).map((values) => {
+  const headerIndex = Math.max(0, rows.findIndex((line) => line.some((cell) => cell.trim() === "Call Number" || cell.trim() === "Call #")));
+  const headers = rows[headerIndex].map((header) => header.trim());
+  return rows.slice(headerIndex + 1).map((values) => {
     const record: TowbookRow = {};
     headers.forEach((header, index) => { if (header) record[header] = values[index] ?? ""; });
     return record;

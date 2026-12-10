@@ -3827,9 +3827,8 @@ def sync_once(page: Page, config: Config) -> None:
     select_custom_range(page, week_start, week_end)
     weekly_financials = extract_end_of_day(page)
     weekly_profit = profit_figures_on_page(page)
-    profit_details = read_profit_details_figures(page.context, week_start, week_end)
-    if profit_details:
-        weekly_profit = profit_details
+    if not weekly_profit:
+        weekly_profit = read_profit_details_figures(page.context, week_start, week_end)
     weekly_technicians, _technician_report_car_count = extract_technicians(
         page, week_start, week_end
     )
@@ -3882,9 +3881,8 @@ def sync_once(page: Page, config: Config) -> None:
         select_custom_range(last_week_page, last_week_start, last_week_end)
         last_week_financials = extract_end_of_day(last_week_page)
         last_week_profit = profit_figures_on_page(last_week_page)
-        last_week_details = read_profit_details_figures(last_week_page.context, last_week_start, last_week_end)
-        if last_week_details:
-            last_week_profit = last_week_details
+        if not last_week_profit:
+            last_week_profit = read_profit_details_figures(last_week_page.context, last_week_start, last_week_end)
         last_week_technicians, _last_week_car_count = extract_technicians(
             last_week_page, last_week_start, last_week_end
         )

@@ -40,13 +40,26 @@ export default function PayrollPanel(_props: { weekly?: unknown; lastWeek?: unkn
   const [bundle, setBundle] = useState<Bundle | null>(null);
   const [error, setError] = useState("");
   const [savedAt, setSavedAt] = useState("");
+  const [pinState, setPinState] = useState<"loading" | "unset" | "enter" | "ready">("loading");
+  const [pinError, setPinError] = useState("");
   const range = payWeekContaining(weekDate, settings.weekStartDay);
 
   useEffect(() => {
-    fetch("/api/payroll/settings", { cache: "no-store" }).then((response) => response.json()).then((data) => { if (data.settings) setSettings(data.settings); }).catch(() => setError("Could not load payroll settings."));
+    fetch("/api/payroll/session", { cache: "no-store" }).then((response) => response.json()).then((data) => {
+      if (!data.configured) setPinState("unset");
+      else if (data.authenticated) setPinState("ready");
+      else setPinState("enter");
+      if (data.lockedUntil) setPinError("Too many attempts. Payroll is locked for 15 minutes.");
+    }).catch(() => setPinState("enter"));
   }, []);
 
   useEffect(() => {
+    if (pinState !== "ready") return;
+    fetch("/api/payroll/settings", { cache: "no-store" }).then((response) => response.json()).then((data) => { if (data.settings) setSettings(data.settings); }).catch(() => setError("Could not load payroll settings."));
+  }, [pinState]);
+
+  useEffect(() => {
+    if (pinState !== "ready") return;
     let cancel = false;
     fetch(`/api/payroll/week?week=${range.start}`, { cache: "no-store" }).then(async (response) => {
       const data = await response.json();
@@ -57,7 +70,7 @@ export default function PayrollPanel(_props: { weekly?: unknown; lastWeek?: unkn
       setError("");
     }).catch((caught) => { if (!cancel) setError(caught instanceof Error ? caught.message : "Could not load the week"); });
     return () => { cancel = true; };
-  }, [range.start]);
+  }, [range.start, pinState]);
 
   const payroll = useMemo(() => {
     if (!bundle) return null;
@@ -104,17 +117,19 @@ export default function PayrollPanel(_props: { weekly?: unknown; lastWeek?: unkn
   }
 
   const locked = Boolean(week.locked || week.finalized);
+  if (pinState !== "ready") return <PinGate state={pinState} message={pinError} onUnlocked={() => { setPinError(""); setPinState("ready"); }} onMessage={setPinError} />;
 
   return <section className="payroll-page">
     <div className="page-heading no-print">
       <div>
         <p className="panel-kicker">PAYROLL · MANAGER LOGIN</p>
         <h2>Weekly payroll</h2>
-        <p>Wednesday–Tuesday unless you change the week start. Signed-in dashboard user only. Technicians on the shop PIN cannot open this page.</p>
+        <p>Wednesday–Tuesday unless you change the week start. Dashboard login plus the payroll PIN. Technicians on the shop PIN cannot open this page.</p>
       </div>
       <div className="payroll-heading-actions">
         <div className="lead-tabs">
           {(["week", "inbox", "report", "settings"] as const).map((item) => <button key={item} className={tab === item ? "active" : ""} onClick={() => setTab(item)}>{item === "week" ? "This week" : item === "inbox" ? "Requests" : item === "report" ? "History" : "Settings"}</button>)}
+          <button type="button" onClick={async () => { await fetch("/api/payroll/session", { method: "DELETE" }); setBundle(null); setPinState("enter"); }}>Lock payroll</button>
         </div>
       </div>
     </div>
@@ -255,7 +270,8 @@ function TowbookBox({ week, flags, onImported, locked }: { week: string; flags: 
     event.preventDefault();
     const file = (event.currentTarget as HTMLFormElement).querySelector<HTMLInputElement>("input[type=file]")?.files?.[0];
     if (!file) return;
-    const response = await fetch("/api/payroll/towbook", { method: "POST", headers: { "Content-Type": "text/csv" }, body: await file.text() });
+    const spreadsheet = file.name.toLowerCase().endsWith(".xlsx");
+    const response = await fetch("/api/payroll/towbook", { method: "POST", headers: { "Content-Type": spreadsheet ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "text/csv" }, body: spreadsheet ? await file.arrayBuffer() : await file.text() });
     const data = await response.json();
     if (!response.ok) { setMessage(data.error || "Import failed"); return; }
     setMessage(`Imported ${data.imported} calls.${(data.skipped || []).length ? ` Skipped: ${data.skipped.join("; ")}` : ""}`);
@@ -264,7 +280,7 @@ function TowbookBox({ week, flags, onImported, locked }: { week: string; flags: 
   return <article className="payroll-wide-card">
     <h3 className="payroll-section-title">Towbook vs driver sheet · {week}</h3>
     <p>Towbook calls pay themselves. The paper sheet, a photo sent to Cfo, or a row typed here is the check against Towbook.</p>
-    {!locked && <form onSubmit={upload} className="no-print"><label>Towbook CSV<input type="file" accept=".csv,text/csv" /></label><button type="submit">Import Towbook export</button></form>}
+    {!locked && <form onSubmit={upload} className="no-print"><label>Towbook Call Analysis (.xlsx or .csv)<input type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" /></label><button type="submit">Import Towbook export</button></form>}
     {message && <div className="payroll-warning">{message}</div>}
     {flags.length === 0 ? <p>No sheet-versus-Towbook differences for this week.</p> : <div className="payroll-warning">{flags.map((flag) => <div key={`${flag.code}-${flag.message}`}>{flag.message}</div>)}</div>}
   </article>;
@@ -389,7 +405,7 @@ function SettingsForm({ settings, onChange, onSave }: { settings: PayrollSetting
         <label>Business end<input value={formatClock(settings.businessHours.endMinute)} onChange={(event) => { const minute = parseClock(event.target.value); if (minute != null) patch({ businessHours: { ...settings.businessHours, endMinute: minute } }); }} /></label>
       </div>
       <label><input type="checkbox" checked={settings.holidayCountsAsOnCall} onChange={(event) => patch({ holidayCountsAsOnCall: event.target.checked })} /> Shop holidays count as on-call all day</label>
-      <label><input type="checkbox" checked={settings.manager.subtractPartsCost} onChange={(event) => patch({ manager: { ...settings.manager, subtractPartsCost: event.target.checked } })} /> Subtract Tekmetric parts cost and fees cost from manager profit</label>
+      <label><input type="checkbox" checked={settings.manager.subtractPartsCost} onChange={(event) => patch({ manager: { ...settings.manager, subtractPartsCost: event.target.checked } })} /> Subtract Tekmetric parts cost from manager profit. Fees are never subtracted.</label>
     </article>
     <article className="payroll-wide-card">
       <h3 className="payroll-section-title">Shop holidays</h3>
@@ -430,4 +446,34 @@ function SettingsForm({ settings, onChange, onSave }: { settings: PayrollSetting
     </article>
     <button type="button" onClick={onSave}>Save settings</button>
   </div>;
+}
+
+function PinGate({ state, message, onUnlocked, onMessage }: { state: "loading" | "unset" | "enter"; message: string; onUnlocked: () => void; onMessage: (value: string) => void }) {
+  const [digits, setDigits] = useState("");
+  async function submit(pin = digits) {
+    const response = await fetch("/api/payroll/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }) });
+    const data = await response.json();
+    if (response.ok) { onUnlocked(); return; }
+    setDigits("");
+    onMessage(data.error || "Incorrect PIN.");
+  }
+  return <section className="payroll-lock"><div className="payroll-lock-card">
+    <div className="login-mark">#</div>
+    <p className="eyebrow">PAYROLL</p>
+    <h2>{state === "unset" ? "Payroll PIN not set up" : "Enter payroll PIN"}</h2>
+    {state === "loading" && <p>Checking access.</p>}
+    {state === "unset" && <p>Set the Worker secret PAYROLL_PIN with npx wrangler secret put PAYROLL_PIN. Do not put the PIN in the repo.</p>}
+    {state === "enter" && <>
+      <p className="payroll-pin-dots">{digits.replace(/./g, "•") || " "}</p>
+      <div className="payroll-keypad">
+        {["1", "2", "3", "4", "5", "6", "7", "8", "9", "clear", "0", "ok"].map((key) => <button type="button" key={key} onClick={() => {
+          if (key === "clear") { setDigits(""); return; }
+          if (key === "ok") { void submit(); return; }
+          const next = `${digits}${key}`.slice(0, 8);
+          setDigits(next);
+        }}>{key === "ok" ? "Enter" : key === "clear" ? "Clear" : key}</button>)}
+      </div>
+    </>}
+    {message && <div className="login-error">{message}</div>}
+  </div></section>;
 }

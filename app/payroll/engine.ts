@@ -234,10 +234,17 @@ export function ptoRateFrom(rates: number[], weeks: number): { rate: number; use
 
 export function findPerson<T extends { id: string; name: string; aliases: string[] }>(people: T[], query: string): T | undefined {
   const needle = query.trim().toLowerCase();
-  return people.find((person) =>
+  if (!needle) return undefined;
+  const exact = people.find((person) =>
     person.id.toLowerCase() === needle
     || person.name.toLowerCase() === needle
     || person.aliases.some((alias) => alias.toLowerCase() === needle));
+  if (exact) return exact;
+  const first = needle.split(/\s+/)[0];
+  const byFirst = people.filter((person) =>
+    person.name.toLowerCase().split(/\s+/)[0] === first
+    || person.aliases.some((alias) => alias.toLowerCase().split(/\s+/)[0] === first));
+  return byFirst.length === 1 ? byFirst[0] : undefined;
 }
 
 export function writeAllowed(week: { locked: boolean; finalized: boolean }, unlock: boolean): string | null {
@@ -441,9 +448,7 @@ export function calculateWeek(input: {
 
   const live = input.managerLive;
   const profitSales = week.manager.profitSales ?? live?.profitSales ?? 0;
-  const partsFromLive = live
-    ? (settings.manager.subtractPartsCost ? (live.partsCost || 0) + (live.feesCost || 0) : live.partsOther)
-    : 0;
+  const partsFromLive = live && settings.manager.subtractPartsCost ? (live.partsCost || 0) : 0;
   const partsOther = week.manager.partsOther ?? partsFromLive;
   const sublet = week.manager.sublet ?? live?.sublet ?? 0;
   const profit = money(profitSales - partsOther - sublet);
