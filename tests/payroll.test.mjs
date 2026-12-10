@@ -14,6 +14,7 @@ import {
   ptoRateFrom,
   replaceTowBatch,
   sheetMissingChecks,
+  tenureShare,
   writeAllowed,
 } from "../app/payroll/engine.ts";
 import { pinAttempt, payrollSessionValid, payrollSessionCookie, verifyPin } from "../app/payroll/pin.ts";
@@ -67,8 +68,11 @@ test("worked examples from the pay sheet", () => {
   assert.equal(byId.cook.bonus, 353.8);
   assert.equal(byId.cook.base, 1512.8);
   assert.equal(payroll.writers.pool, 1441.72);
+  assert.equal(payroll.writers.people.find((person) => person.id === "kody").splitPercent, 70);
   assert.equal(payroll.writers.people.find((person) => person.id === "kody").share, 1009.2);
-  assert.equal(payroll.writers.people.find((person) => person.id === "andrea").share, 432.52);
+  assert.equal(payroll.writers.people.find((person) => person.id === "andrea").splitPercent, 0);
+  assert.equal(payroll.writers.people.find((person) => person.id === "andrea").share, 0);
+  assert.equal(payroll.writers.undistributed, 432.52);
   assert.equal(payroll.manager.profit, 20307.86);
   assert.equal(payroll.manager.pay, 203.08);
   assert.equal(payroll.drivers.find((driver) => driver.id === "josh").pay, 1322.02);
@@ -238,7 +242,7 @@ test("Towbook rows become on-call commission calls and reconcile against the she
   assert.ok(flags.some((flag) => flag.code === "no_call_with_calls"));
 });
 
-test("manager brackets match Kim's sheet at both ends", () => {
+test("manager chart is 0% under $20,000 and 3% from $40,000 up", () => {
   function pay(profit) {
     return calculateWeek({
       settings,
@@ -246,36 +250,111 @@ test("manager brackets match Kim's sheet at both ends", () => {
       hours: {}, priorRates: {}, writerSales: {}, tows: [], today: "2026-12-10",
     }).manager;
   }
-  assert.equal(pay(17999.99).bracketRate, 0);
-  assert.equal(pay(18000).bracketRate, 0.01);
-  assert.equal(pay(19994.66).pay, 199.95);
-  assert.equal(pay(19994.66).bracketRate, 0.01);
+  assert.equal(pay(0).bracketRate, 0);
+  assert.equal(pay(17999.99).pay, 0);
+  assert.equal(pay(19994.66).bracketRate, 0);
+  assert.equal(pay(19994.66).pay, 0);
+  assert.equal(pay(19994.66).checks.some((check) => check.code === "chart_gap"), false);
+  assert.equal(pay(20000).bracketRate, 0.01);
   assert.equal(pay(24999.99).bracketRate, 0.01);
   assert.equal(pay(25000).bracketRate, 0.015);
   assert.equal(pay(30000).bracketRate, 0.02);
   assert.equal(pay(35000).bracketRate, 0.025);
   assert.equal(pay(40000).bracketRate, 0.03);
   assert.equal(pay(44999.99).bracketRate, 0.03);
-  assert.equal(pay(45000).bracketRate, 0.02);
   const september = pay(49226.75);
-  assert.equal(september.bracketRate, 0.02);
-  assert.equal(september.pay, 984.54);
+  assert.equal(september.bracketRate, 0.03);
+  assert.equal(september.pay, money(49226.75 * 0.03));
+  assert.equal(september.checks.some((check) => /confirm with Devin/i.test(check.message)), false);
   const replaced = mergeSettings({
     manager: {
       name: "Service manager",
       subtractPartsCost: false,
       brackets: [
         { min: 0, max: 17999.99, rate: 0 },
-        { min: 20000, max: 24999.99, rate: 0.01 },
+        { min: 18000, max: 24999.99, rate: 0.01 },
         { min: 25000, max: 29999.99, rate: 0.015 },
         { min: 30000, max: 34999.99, rate: 0.02 },
         { min: 35000, max: 39999.99, rate: 0.025 },
-        { min: 40000, max: null, rate: 0.03 },
+        { min: 40000, max: 44999.99, rate: 0.03 },
+        { min: 45000, max: null, rate: 0.02 },
       ],
     },
   });
-  assert.equal(replaced.manager.brackets.find((item) => item.min === 18000).rate, 0.01);
-  assert.equal(replaced.manager.brackets.at(-1).rate, 0.02);
+  assert.equal(replaced.manager.brackets.find((item) => item.min === 0).max, 19999.99);
+  assert.equal(replaced.manager.brackets.at(-1).min, 40000);
+  assert.equal(replaced.manager.brackets.at(-1).max, null);
+  assert.equal(replaced.manager.brackets.at(-1).rate, 0.03);
+});
+
+test("QuickBooks billed-hours line is tier total minus the base hourly rate", () => {
+  const plan = {
+    ...settings.technicians[0],
+    id: "sample",
+    name: "Sample",
+    active: true,
+    payStyle: "ladder",
+    tiers: [{ hours: 40, rate: 28.75 }],
+    baseKind: "none",
+    baseAmount: 0,
+    baseRate: 0,
+    baseHourlyRate: 24,
+    guaranteedBase: false,
+  };
+  const payroll = calculateWeek({
+    settings: { ...settings, technicians: [plan] },
+    week: emptyWeekState(),
+    hours: { sample: { hours: 45, source: "manual" } },
+    priorRates: { sample: [55, 55, 55] },
+    writerSales: {},
+    tows: [],
+    today: "2026-12-10",
+  });
+  const tech = payroll.techs[0];
+  assert.equal(tech.production, 1293.75);
+  assert.equal(tech.qbBasePay, 1080);
+  assert.equal(tech.qbBilledHoursLine, 213.75);
+  assert.equal(tech.rate, 28.75);
+});
+
+test("writer leftover is split by tenure and a negative leftover pays zero", () => {
+  assert.equal(tenureShare("2018-01-01", "2026-12-10").percent, 70);
+  assert.equal(tenureShare("2025-06-01", "2026-12-10").percent, 0);
+  assert.equal(tenureShare("2025-06-01", "2027-05-31").percent, 0);
+  assert.equal(tenureShare("2025-06-01", "2027-06-01").percent, 30);
+  const people = [
+    { id: "a", name: "Writer A", aliases: [], baseSalary: 1000, payStyle: "salary", hireDate: "2020-01-01", inPool: true, splitPercent: 0 },
+    { id: "b", name: "Writer B", aliases: [], baseSalary: 880, payStyle: "hourly", hireDate: "2025-01-01", inPool: true, splitPercent: 100 },
+  ];
+  const writerSettings = { ...settings, writers: { commissionPercent: 8, baseSalaries: 0, people } };
+  const paid = calculateWeek({
+    settings: writerSettings,
+    week: emptyWeekState(),
+    hours: {},
+    priorRates: {},
+    writerSales: { a: { amount: 30000, source: "manual" }, b: { amount: 20000, source: "manual" } },
+    tows: [],
+    today: "2026-12-10",
+  });
+  assert.equal(paid.writers.sales, 50000);
+  assert.equal(paid.writers.commission, 4000);
+  assert.equal(paid.writers.baseSalaries, 1880);
+  assert.equal(paid.writers.pool, 2120);
+  assert.equal(paid.writers.people.find((person) => person.id === "a").share, 1484);
+  assert.equal(paid.writers.people.find((person) => person.id === "b").share, 0);
+  assert.equal(paid.writers.undistributed, 636);
+  const short = calculateWeek({
+    settings: writerSettings,
+    week: emptyWeekState(),
+    hours: {},
+    priorRates: {},
+    writerSales: { a: { amount: 1000, source: "manual" }, b: { amount: 0, source: "manual" } },
+    tows: [],
+    today: "2026-12-10",
+  });
+  assert.equal(short.writers.pool, money(80 - 1880));
+  assert.equal(short.writers.people.every((person) => person.share === 0), true);
+  assert.ok(short.writers.checks.some((check) => check.code === "negative_pay" && /Nothing carries forward/.test(check.message)));
 });
 
 test("writer base is the settings default until the week overrides it", () => {

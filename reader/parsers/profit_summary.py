@@ -1,31 +1,17 @@
-"""Map Tekmetric profit tables onto the service-manager pay inputs.
+"""Map Tekmetric End of Day onto the service-manager pay inputs.
 
-The workbook's Commissions sheet says the manager block is
-"data from Reports: Financial Reports, Profit Details":
+Official rule: manager profit = the End of Day Subtotal row's Profit $
+minus the Sublet amount. That Subtotal Profit $ is profit before fees.
+Payroll then multiplies (subtotal profit − sublet) by the chart rate.
 
-    profit dollars = Profit sales − parts/other (row 15, often blank) − sublet
+If the table has no Subtotal row, profitSales falls back to Total Profit $
+minus the Fees row's Profit $, and the source name includes
+``total_minus_fees`` so payroll can flag the week. Fees are not subtracted
+a second time. Profit Details is used only when End of Day cannot be read.
 
-The shop reader already opens End of Day, whose Profit Summary is the
-category table behind that workbook: Labor, Parts, Sublet, Fees, Total,
-with Sales, Discounts, Net Sales, Cost, and Profit $. Profit Details is
-the repair-order list of the same dollars. We read whichever totals table
-is on the page.
-
-Mapping (also documented in the README):
-
-- profitSales is profit before fees. Each Profit $ cell is that row's
-  Net Sales minus Cost, and the Total row adds Labor + Parts + Sublet + Fees.
-  Fees cost is already inside the Fees row's Profit $, so it is already
-  netted out of Total. Pre-fee profit is the sum of Profit $ on every
-  category except Fees/Other (Total Profit $ minus the Fees row's Profit $).
-  Adding only the fees cost would leave fee sales in the number, so we do
-  not do that when the Fees Profit $ row is present. Fees are never
-  subtracted again.
-- sublet = the Sublet row's Net Sales (fallback: Sublet cost, or a
-  Profit Details "Sublet" total). The sheet's sublet cells are hundreds
-  to a couple thousand, which is sublet billed, not the thin sublet profit.
-- partsOther stays 0 from this feed. Parts Cost is stored for the optional
-  "subtract parts cost" setting, which defaults off and never includes fees.
+sublet is the Sublet row's Net Sales (fallback: Sublet cost). partsOther
+stays 0. Parts Cost is stored for the optional subtract-parts setting,
+which defaults off and never includes fees.
 """
 
 from __future__ import annotations
@@ -53,6 +39,8 @@ def _norm(value: object) -> str:
 
 def _category(label: str) -> str:
     text = _norm(label)
+    if text in {"subtotal", "sub total", "sub-total"}:
+        return "subtotal"
     if text in {"total", "totals", "grand total"}:
         return "total"
     if text.startswith("labor"):
@@ -182,12 +170,21 @@ def manager_figures(parsed: dict) -> dict:
     sublet = categories.get("sublet") or {}
     fees = categories.get("fees") or {}
     parts = categories.get("parts") or {}
+    total = categories.get("total") or {}
+    subtotal = categories.get("subtotal")
     sublet_amount = sublet.get("netSales") or 0.0
     if not sublet_amount:
         sublet_amount = sublet.get("cost") or 0.0
+    layout = parsed.get("layout") or "end_of_day_profit_summary"
+    if isinstance(subtotal, dict):
+        profit_sales = float(subtotal.get("profit") or 0.0)
+        source = "end_of_day_subtotal"
+    else:
+        profit_sales = float(total.get("profit") or 0.0) - float(fees.get("profit") or 0.0)
+        source = f"{layout}_total_minus_fees"
     return {
-        "source": parsed.get("layout") or "end_of_day_profit_summary",
-        "profitSales": round(pre_fee_profit(categories), 2),
+        "source": source,
+        "profitSales": round(profit_sales, 2),
         "partsOther": 0.0,
         "sublet": round(float(sublet_amount), 2),
         "partsCost": round(float(parts.get("cost") or 0.0), 2),

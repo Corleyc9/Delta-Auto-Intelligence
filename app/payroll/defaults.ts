@@ -26,6 +26,7 @@ export function defaultSettings(): PayrollSettings {
         baseKind: "fixed",
         baseAmount: 1800,
         baseRate: 0,
+        baseHourlyRate: 0,
         guaranteedBase: true,
       },
       {
@@ -44,6 +45,7 @@ export function defaultSettings(): PayrollSettings {
         baseKind: "fixed",
         baseAmount: 1100,
         baseRate: 34.38,
+        baseHourlyRate: 0,
         guaranteedBase: true,
       },
       {
@@ -61,6 +63,7 @@ export function defaultSettings(): PayrollSettings {
         baseKind: "hourly",
         baseAmount: 0,
         baseRate: 31,
+        baseHourlyRate: 0,
         guaranteedBase: false,
       },
       {
@@ -79,6 +82,7 @@ export function defaultSettings(): PayrollSettings {
         baseKind: "fixed",
         baseAmount: 728,
         baseRate: 28,
+        baseHourlyRate: 0,
         guaranteedBase: false,
       },
       {
@@ -97,6 +101,7 @@ export function defaultSettings(): PayrollSettings {
         baseKind: "none",
         baseAmount: 0,
         baseRate: 0,
+        baseHourlyRate: 0,
         guaranteedBase: false,
       },
       {
@@ -115,6 +120,7 @@ export function defaultSettings(): PayrollSettings {
         baseKind: "fixed",
         baseAmount: 1200,
         baseRate: 0,
+        baseHourlyRate: 0,
         guaranteedBase: false,
       },
     ],
@@ -122,8 +128,8 @@ export function defaultSettings(): PayrollSettings {
       commissionPercent: 8,
       baseSalaries: 1880,
       people: [
-        { id: "kody", name: "Kody Whobrey", aliases: ["Kody", "Kody Whobrey", "KW"], baseSalary: 0, splitPercent: 70 },
-        { id: "andrea", name: "Andrea Wilson", aliases: ["Andrea", "Andrea Wilson", "AW"], baseSalary: 0, splitPercent: 30 },
+        { id: "kody", name: "Kody Whobrey", aliases: ["Kody", "Kody Whobrey", "KW"], baseSalary: 0, payStyle: "salary", hireDate: "2018-01-01", inPool: true, splitPercent: 70 },
+        { id: "andrea", name: "Andrea Wilson", aliases: ["Andrea", "Andrea Wilson", "AW"], baseSalary: 0, payStyle: "hourly", hireDate: "2025-06-01", inPool: true, splitPercent: 0 },
       ],
     },
     manager: {
@@ -151,31 +157,42 @@ export function defaultSettings(): PayrollSettings {
 }
 
 /**
- * Kim's printed table, with the two ends corrected from the weeks she actually paid.
- * $18,000–$19,999.99 is 1% (7/09 profit $19,994.66 paid $199.95), not a blank gap.
- * $40,000–$44,999.99 stays 3%. Above $44,999.99 is 2% (9/17 profit $49,226.75), not 3%.
+ * Written chart, with both ends confirmed by Devin.
+ * Under $20,000 is 0%, including $18,000–$19,999.99.
+ * $40,000 and up is 3% with no upper limit. The rate applies to the whole amount.
  */
 export function managerBrackets(): ManagerBracket[] {
   return [
-    { min: 0, max: 17999.99, rate: 0 },
-    { min: 18000, max: 24999.99, rate: 0.01 },
-    { min: 25000, max: 29999.99, rate: 0.015 },
-    { min: 30000, max: 34999.99, rate: 0.02 },
-    { min: 35000, max: 39999.99, rate: 0.025 },
-    { min: 40000, max: 44999.99, rate: 0.03 },
-    { min: 45000, max: null, rate: 0.02 },
-  ];
-}
-
-/** The first build stored a blank $18k–$20k gap and 3% with no top. A saved copy of that table is replaced. */
-export function previousManagerBrackets(): ManagerBracket[] {
-  return [
-    { min: 0, max: 17999.99, rate: 0 },
+    { min: 0, max: 19999.99, rate: 0 },
     { min: 20000, max: 24999.99, rate: 0.01 },
     { min: 25000, max: 29999.99, rate: 0.015 },
     { min: 30000, max: 34999.99, rate: 0.02 },
     { min: 35000, max: 39999.99, rate: 0.025 },
     { min: 40000, max: null, rate: 0.03 },
+  ];
+}
+
+/** Saved copies of earlier charts are replaced by the confirmed table. */
+export function supersededManagerBrackets(): ManagerBracket[][] {
+  const middle = [
+    { min: 25000, max: 29999.99, rate: 0.015 },
+    { min: 30000, max: 34999.99, rate: 0.02 },
+    { min: 35000, max: 39999.99, rate: 0.025 },
+  ];
+  return [
+    [
+      { min: 0, max: 17999.99, rate: 0 },
+      { min: 20000, max: 24999.99, rate: 0.01 },
+      ...middle,
+      { min: 40000, max: null, rate: 0.03 },
+    ],
+    [
+      { min: 0, max: 17999.99, rate: 0 },
+      { min: 18000, max: 24999.99, rate: 0.01 },
+      ...middle,
+      { min: 40000, max: 44999.99, rate: 0.03 },
+      { min: 45000, max: null, rate: 0.02 },
+    ],
   ];
 }
 

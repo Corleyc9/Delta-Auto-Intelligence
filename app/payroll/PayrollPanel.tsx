@@ -82,12 +82,13 @@ export default function PayrollPanel(_props: { weekly?: unknown; lastWeek?: unkn
       writerSales: salesFrom(settings, week, bundle),
       tows: bundle.tows || [],
       today: centralCalendarDay(),
+      asOf: range.end,
       managerLive: bundle.financials,
     });
     const present = new Set((bundle.tows || []).map((call) => call.driverId));
     result.checks.push(...sheetMissingChecks({ settings, weekStart: range.start, today: centralCalendarDay(), driversWithEntries: present }));
     return result;
-  }, [bundle, settings, week, range.start]);
+  }, [bundle, settings, week, range.start, range.end]);
 
   async function saveWeek(next = week, unlock = false) {
     const response = await fetch("/api/payroll/week", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ weekStart: range.start, week: next, unlock }) });
@@ -198,6 +199,7 @@ function WeekView(props: {
         <span><small>Production</small><strong>{money.format(tech.production)}</strong></span>
         <span><small>{tech.guaranteedBase ? "Guaranteed base" : "Base"}</small><strong>{money.format(tech.base)}</strong></span>
         <span><small>Bonus</small><strong>{money.format(tech.bonus)}</strong></span>
+        <span><small>QB billed hours</small><strong>{money.format(tech.qbBilledHoursLine)}</strong></span>
         <span><small>PTO</small><strong>{tech.ptoHours}h × {money.format(tech.ptoRate)}</strong></span>
       </div>
       <div className="payroll-input-grid">
@@ -212,18 +214,19 @@ function WeekView(props: {
     </article>)}</div>
     <h3 className="payroll-section-title">Service writers</h3>
     <article className="payroll-wide-card">
-      <div className="payroll-card-title"><div><strong>Posted sales × {settings.writers.commissionPercent}% − base salaries</strong><span>Base {money.format(payroll.writers.baseSalaries)}{week.writerBaseSalaries == null ? " from the default" : " this week"}. Splits {settings.writers.people.map((person) => `${person.splitPercent}%`).join(" / ")}</span></div><b>{money.format(payroll.writers.pool)}</b></div>
-      <div className="payroll-result-row">{payroll.writers.people.map((person) => <span key={person.id}>{person.name} {person.salesSource} <b>{money.format(person.sales)}</b> share <b>{money.format(person.share)}</b></span>)}</div>
+      <div className="payroll-card-title"><div><strong>Posted sales × {settings.writers.commissionPercent}% − this week’s bases</strong><span>Base {money.format(payroll.writers.baseSalaries)}. Unpaid leftover {money.format(payroll.writers.undistributed)}.</span></div><b>{money.format(payroll.writers.people.reduce((sum, person) => sum + person.share, 0))}</b></div>
+      <div className="payroll-result-row">{payroll.writers.people.map((person) => <span key={person.id}>{person.name} {person.tenureYears}y {person.splitPercent}% {person.salesSource} sales <b>{money.format(person.sales)}</b> base <b>{money.format(person.baseSalary)}</b> share <b>{money.format(person.share)}</b></span>)}</div>
       <div className="payroll-input-grid">
-        <label>Base salaries this week<input disabled={props.locked} type="number" step="0.01" value={week.writerBaseSalaries ?? ""} placeholder={`Default ${settings.writers.baseSalaries}`} onChange={(event) => patch({ ...week, writerBaseSalaries: event.target.value === "" ? null : Number(event.target.value) })} /></label>
-        {settings.writers.people.map((person) => <label key={person.id}>{person.name} sales override<input disabled={props.locked} type="number" step="0.01" value={week.writerSales[person.id] ?? ""} placeholder="Tekmetric Posted" onChange={(event) => { const writerSales = { ...week.writerSales }; if (event.target.value === "") delete writerSales[person.id]; else writerSales[person.id] = Number(event.target.value); patch({ ...week, writerSales }); }} /></label>)}
+        <label>Combined base this week<input disabled={props.locked} type="number" step="0.01" value={week.writerBaseSalaries ?? ""} placeholder={`Default ${settings.writers.baseSalaries}`} onChange={(event) => patch({ ...week, writerBaseSalaries: event.target.value === "" ? null : Number(event.target.value) })} /></label>
+        {settings.writers.people.map((person) => <label key={person.id}>{person.name} base this week<input disabled={props.locked} type="number" step="0.01" value={week.writerBases[person.id] ?? ""} placeholder={`${person.payStyle === "hourly" ? "Hourly total" : "Salary"} default ${person.baseSalary}`} onChange={(event) => { const writerBases = { ...week.writerBases }; if (event.target.value === "") delete writerBases[person.id]; else writerBases[person.id] = Number(event.target.value); patch({ ...week, writerBases }); }} /></label>)}
+        {settings.writers.people.map((person) => <label key={`${person.id}-sales`}>{person.name} sales override<input disabled={props.locked} type="number" step="0.01" value={week.writerSales[person.id] ?? ""} placeholder="Tekmetric Posted" onChange={(event) => { const writerSales = { ...week.writerSales }; if (event.target.value === "") delete writerSales[person.id]; else writerSales[person.id] = Number(event.target.value); patch({ ...week, writerSales }); }} /></label>)}
       </div>
     </article>
     <h3 className="payroll-section-title">Service manager</h3>
     <article className="payroll-wide-card">
-      <div className="payroll-card-title"><div><strong>{payroll.manager.name}</strong><span>{payroll.manager.source === "missing" ? "Waiting for the shop reader" : payroll.manager.source === "manual" ? "Manual override" : `Tekmetric ${payroll.manager.source}`}. Profit sales {money.format(payroll.manager.profitSales)}, parts/other {money.format(payroll.manager.partsOther)}, sublet {money.format(payroll.manager.sublet)}. Parts cost on the report {money.format(payroll.manager.partsCost)}{settings.manager.subtractPartsCost ? " is subtracted" : " is not subtracted"}.</span></div><b>{money.format(payroll.manager.pay)}</b></div>
+      <div className="payroll-card-title"><div><strong>{payroll.manager.name}</strong><span>{payroll.manager.source === "missing" ? "Waiting for the shop reader" : payroll.manager.source === "manual" ? "Manual override" : `Tekmetric ${payroll.manager.source}`}. Subtotal profit {money.format(payroll.manager.profitSales)} minus sublet {money.format(payroll.manager.sublet)}. Parts cost {money.format(payroll.manager.partsCost)}{settings.manager.subtractPartsCost ? " is subtracted" : " is not subtracted"}.</span></div><b>{money.format(payroll.manager.pay)}</b></div>
       <div className="payroll-input-grid">
-        <label>Profit sales override<input disabled={props.locked} type="number" step="0.01" value={week.manager.profitSales ?? ""} placeholder="Tekmetric" onChange={(event) => patch({ ...week, manager: { ...week.manager, profitSales: event.target.value === "" ? null : Number(event.target.value) } })} /></label>
+        <label>Subtotal profit override<input disabled={props.locked} type="number" step="0.01" value={week.manager.profitSales ?? ""} placeholder="End of Day Subtotal" onChange={(event) => patch({ ...week, manager: { ...week.manager, profitSales: event.target.value === "" ? null : Number(event.target.value) } })} /></label>
         <label>Parts / other<input disabled={props.locked} type="number" step="0.01" value={week.manager.partsOther ?? ""} onChange={(event) => patch({ ...week, manager: { ...week.manager, partsOther: event.target.value === "" ? null : Number(event.target.value) } })} /></label>
         <label>Sublet<input disabled={props.locked} type="number" step="0.01" value={week.manager.sublet ?? ""} onChange={(event) => patch({ ...week, manager: { ...week.manager, sublet: event.target.value === "" ? null : Number(event.target.value) } })} /></label>
       </div>
@@ -463,6 +466,7 @@ function SettingsForm({ settings, onChange, onSave }: { settings: PayrollSetting
           <label>Base kind<select value={tech.baseKind} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, baseKind: event.target.value as typeof tech.baseKind } : item) })}><option value="none">None</option><option value="fixed">Fixed</option><option value="hourly">Hourly</option></select></label>
           <label>Base $<input type="number" value={tech.baseAmount} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, baseAmount: Number(event.target.value) } : item) })} /></label>
           <label>Base rate<input type="number" step="0.01" value={tech.baseRate} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, baseRate: Number(event.target.value) } : item) })} /></label>
+          <label>QB base hourly<input type="number" step="0.01" value={tech.baseHourlyRate} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, baseHourlyRate: Number(event.target.value) } : item) })} /></label>
           {tech.payStyle === "straight" && <label>Straight rate<input type="number" step="0.01" value={tech.straightRate} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, straightRate: Number(event.target.value) } : item) })} /></label>}
         </div>
         <label>Ladder, one rung per line as hours=rate<textarea key={tech.tiers.map((tier) => `${tier.hours}:${tier.rate}`).join("|")} rows={4} defaultValue={tech.tiers.map((tier) => `${tier.hours}=${tier.rate}`).join("\n")} onBlur={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, tiers: event.target.value.split("\n").map((line) => { const [hours, rate] = line.split("="); return { hours: Number(hours), rate: Number(rate) }; }).filter((tier) => Number.isFinite(tier.hours) && Number.isFinite(tier.rate)) } : item) })} /></label>
@@ -470,8 +474,23 @@ function SettingsForm({ settings, onChange, onSave }: { settings: PayrollSetting
       <div className="payroll-input-grid">
         <label>Writer commission %<input type="number" step="0.1" value={settings.writers.commissionPercent} onChange={(event) => patch({ writers: { ...settings.writers, commissionPercent: Number(event.target.value) } })} /></label>
         <label>Default combined base salaries<input type="number" step="0.01" value={settings.writers.baseSalaries} onChange={(event) => patch({ writers: { ...settings.writers, baseSalaries: Number(event.target.value) } })} /></label>
-        {settings.writers.people.map((person, index) => <label key={person.id}>{person.name} split %<input type="number" step="0.1" value={person.splitPercent} onChange={(event) => patch({ writers: { ...settings.writers, people: settings.writers.people.map((item, itemIndex) => itemIndex === index ? { ...item, splitPercent: Number(event.target.value) } : item) } })} /></label>)}
       </div>
+      {settings.writers.people.map((person, index) => <div className="payroll-input-grid" key={person.id}>
+        <strong>{person.name}</strong>
+        <label>Hire date<input type="date" value={person.hireDate} onChange={(event) => patch({ writers: { ...settings.writers, people: settings.writers.people.map((item, itemIndex) => itemIndex === index ? { ...item, hireDate: event.target.value } : item) } })} /></label>
+        <label>Pay<select value={person.payStyle} onChange={(event) => { const payStyle = event.target.value === "hourly" ? "hourly" : "salary"; patch({ writers: { ...settings.writers, people: settings.writers.people.map((item, itemIndex) => itemIndex === index ? { ...item, payStyle } : item) } }); }}><option value="salary">Salary</option><option value="hourly">Hourly</option></select></label>
+        <label>Default weekly base<input type="number" step="0.01" value={person.baseSalary} onChange={(event) => patch({ writers: { ...settings.writers, people: settings.writers.people.map((item, itemIndex) => itemIndex === index ? { ...item, baseSalary: Number(event.target.value) } : item) } })} /></label>
+        <label><input type="checkbox" checked={person.inPool} onChange={(event) => patch({ writers: { ...settings.writers, people: settings.writers.people.map((item, itemIndex) => itemIndex === index ? { ...item, inPool: event.target.checked } : item) } })} /> Sales in the pool</label>
+      </div>)}
+      <h3 className="payroll-section-title">Manager chart</h3>
+      <p>The rate applies to the whole profit amount. Under $20,000 is 0%. $40,000 and up is 3%.</p>
+      {settings.manager.brackets.map((bracket, index) => <div className="payroll-input-grid" key={`${bracket.min}-${index}`}>
+        <label>From<input type="number" step="0.01" value={bracket.min} onChange={(event) => patch({ manager: { ...settings.manager, brackets: settings.manager.brackets.map((item, itemIndex) => itemIndex === index ? { ...item, min: Number(event.target.value) } : item) } })} /></label>
+        <label>Through<input type="number" step="0.01" value={bracket.max ?? ""} placeholder="no limit" onChange={(event) => patch({ manager: { ...settings.manager, brackets: settings.manager.brackets.map((item, itemIndex) => itemIndex === index ? { ...item, max: event.target.value === "" ? null : Number(event.target.value) } : item) } })} /></label>
+        <label>Rate %<input type="number" step="0.01" value={bracket.rate * 100} onChange={(event) => patch({ manager: { ...settings.manager, brackets: settings.manager.brackets.map((item, itemIndex) => itemIndex === index ? { ...item, rate: Number(event.target.value) / 100 } : item) } })} /></label>
+        <button type="button" onClick={() => patch({ manager: { ...settings.manager, brackets: settings.manager.brackets.filter((_, itemIndex) => itemIndex !== index) } })}>Remove</button>
+      </div>)}
+      <button type="button" onClick={() => patch({ manager: { ...settings.manager, brackets: [...settings.manager.brackets, { min: 0, max: null, rate: 0 }] } })}>Add bracket</button>
     </article>
     <button type="button" onClick={onSave}>Save settings</button>
   </div>;

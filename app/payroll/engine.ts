@@ -14,6 +14,18 @@ export function money(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+/** Full years from hire date through the pay week. 5+ years is 70%, 2–5 is 30%, under 2 is 0%. */
+export function tenureShare(hireDate: string, asOf: string): { years: number; percent: number } {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(hireDate) || !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return { years: 0, percent: 0 };
+  const [hireYear, hireMonth, hireDay] = hireDate.split("-").map(Number);
+  const [asOfYear, asOfMonth, asOfDay] = asOf.split("-").map(Number);
+  let years = asOfYear - hireYear;
+  if (asOfMonth < hireMonth || (asOfMonth === hireMonth && asOfDay < hireDay)) years -= 1;
+  if (years >= 5) return { years, percent: 70 };
+  if (years >= 2) return { years, percent: 30 };
+  return { years: Math.max(0, years), percent: 0 };
+}
+
 export function payWeekContaining(date: string, weekStartDay = 3): { start: string; end: string } {
   const cursor = new Date(`${date}T12:00:00Z`);
   const daysBack = (cursor.getUTCDay() - weekStartDay + 7) % 7;
@@ -373,6 +385,10 @@ export type TechPayLine = {
   extraPay: number;
   net: number;
   totalPay: number;
+  /** Tier total minus base hourly rate × billed hours. This is the QuickBooks billed-hours line. */
+  baseHourlyRate: number;
+  qbBasePay: number;
+  qbBilledHoursLine: number;
   checks: PayrollCheck[];
 };
 
@@ -381,6 +397,10 @@ export type WriterPayLine = {
   name: string;
   sales: number;
   salesSource: "tekmetric" | "manual" | "missing";
+  inPool: boolean;
+  hireDate: string;
+  tenureYears: number;
+  /** This week's base, used even when the tenure share is 0%. */
   baseSalary: number;
   splitPercent: number;
   share: number;
@@ -388,7 +408,7 @@ export type WriterPayLine = {
 
 export type WeekPayroll = {
   techs: TechPayLine[];
-  writers: { sales: number; commission: number; baseSalaries: number; pool: number; people: WriterPayLine[]; checks: PayrollCheck[] };
+  writers: { sales: number; commission: number; baseSalaries: number; pool: number; undistributed: number; people: WriterPayLine[]; checks: PayrollCheck[] };
   manager: { name: string; profitSales: number; partsOther: number; sublet: number; profit: number; bracketRate: number; rate: number; pay: number; source: string; partsCost: number; checks: PayrollCheck[] };
   drivers: Array<{ id: string; name: string; percent: number; calls: TowCallPay[]; pay: number; checks: PayrollCheck[] }>;
   checks: PayrollCheck[];
@@ -403,6 +423,8 @@ export function calculateWeek(input: {
   writerSales: Record<string, { amount: number; source: "tekmetric" | "manual" | "missing" }>;
   tows: TowCall[];
   today: string;
+  /** Tenure is measured on this date. Defaults to today. Pass the week-ending day. */
+  asOf?: string;
   managerLive?: { profitSales: number; partsOther: number; sublet: number; partsCost: number; feesCost: number; source: string } | null;
 }): WeekPayroll {
   const { settings, week } = input;
@@ -434,6 +456,8 @@ export function calculateWeek(input: {
       lineChecks.push({ code: "above_earned", severity: "warning", employee: plan.name, message: `${plan.name} is paid above the earned tier (${selected.rate} vs ${earned.rate}): ${above} more.` });
     }
     const production = money(billedHours * selected.rate);
+    const qbBasePay = money(billedHours * (plan.baseHourlyRate || 0));
+    const qbBilledHoursLine = money(production - qbBasePay);
     const base = plan.baseKind === "fixed" ? money(plan.baseAmount) : plan.baseKind === "hourly" ? money(baseHours * plan.baseRate) : 0;
     const rawBonus = money(production - base);
     const bonus = plan.guaranteedBase ? money(Math.max(0, rawBonus)) : rawBonus;
@@ -465,36 +489,40 @@ export function calculateWeek(input: {
       guaranteedBase: plan.guaranteedBase, bonus, ptoHours: pieces.ptoHours,
       ptoRate: rateForPto, ptoWeeks: pto.used, ptoComplete: pto.complete, ptoPay,
       cashAdvance: pieces.cashAdvance, reimbursement: pieces.reimbursement, extraPay: pieces.extraPay,
-      net, totalPay, checks: lineChecks,
+      net, totalPay, baseHourlyRate: plan.baseHourlyRate || 0, qbBasePay, qbBilledHoursLine, checks: lineChecks,
     };
   });
 
+  const asOf = input.asOf || input.today;
   const writerPeople = settings.writers.people.map((person) => {
     const manual = week.writerSales[person.id];
     const live = input.writerSales[person.id];
-    const sales = manual ?? live?.amount ?? 0;
-    const salesSource = manual != null ? "manual" as const : live?.source ?? "missing";
-    return { person, sales, salesSource };
+    const inPool = person.inPool !== false;
+    const sales = inPool ? (manual ?? live?.amount ?? 0) : 0;
+    const salesSource = !inPool ? "manual" as const : manual != null ? "manual" as const : live?.source ?? "missing";
+    const tenure = tenureShare(person.hireDate || "", asOf);
+    const baseSalary = week.writerBases?.[person.id] ?? person.baseSalary ?? 0;
+    return { person, sales, salesSource, inPool, tenure, baseSalary };
   });
-  const writerSalesTotal = money(writerPeople.reduce((sum, person) => sum + person.sales, 0));
+  const writerSalesTotal = money(writerPeople.reduce((sum, person) => sum + (person.inPool ? person.sales : 0), 0));
   const commission = money(writerSalesTotal * (settings.writers.commissionPercent / 100));
-  const baseSalaries = money((week.writerBaseSalaries ?? settings.writers.baseSalaries) + settings.writers.people.reduce((sum, person) => sum + person.baseSalary, 0));
+  const baseSalaries = money((week.writerBaseSalaries ?? settings.writers.baseSalaries) + writerPeople.reduce((sum, person) => sum + person.baseSalary, 0));
   const pool = money(commission - baseSalaries);
-  const splitTotal = settings.writers.people.reduce((sum, person) => sum + person.splitPercent, 0);
   const writerChecks: PayrollCheck[] = [];
-  if (Math.abs(splitTotal - 100) > 0.01) {
-    writerChecks.push({ code: "split", severity: "error", message: `Writer splits add up to ${splitTotal}%, not 100%.` });
-  }
-  if (writerPeople.some((person) => person.salesSource === "missing")) {
+  if (writerPeople.some((person) => person.inPool && person.salesSource === "missing")) {
     writerChecks.push({ code: "manual_entry", severity: "warning", message: "A writer's Posted sales were not in Tekmetric. Enter them." });
   }
-  const people: WriterPayLine[] = writerPeople.map(({ person, sales, salesSource }) => ({
-    id: person.id, name: person.name, sales: money(sales), salesSource,
-    baseSalary: person.baseSalary, splitPercent: person.splitPercent,
-    share: money(pool * (person.splitPercent / 100)),
+  const people: WriterPayLine[] = writerPeople.map(({ person, sales, salesSource, inPool, tenure, baseSalary }) => ({
+    id: person.id, name: person.name, sales: money(sales), salesSource, inPool,
+    hireDate: person.hireDate || "", tenureYears: tenure.years, baseSalary: money(baseSalary),
+    splitPercent: inPool ? tenure.percent : 0,
+    share: pool < 0 || !inPool ? 0 : money(pool * (tenure.percent / 100)),
   }));
-  if (pool < 0 || people.some((person) => person.share < 0)) {
-    writerChecks.push({ code: "negative_pay", severity: "error", message: `Writer commission pool is ${pool}.` });
+  const undistributed = pool < 0 ? 0 : money(pool - people.reduce((sum, person) => sum + person.share, 0));
+  if (pool < 0) {
+    writerChecks.push({ code: "negative_pay", severity: "error", message: `Writer leftover is ${pool}. Commission paid is $0. Nothing carries forward.` });
+  } else if (undistributed > 0.001) {
+    writerChecks.push({ code: "split", severity: "warning", message: `${money(undistributed)} of the writer leftover is not paid. A writer under 2 years gets 0% and a writer at 2–5 years gets 30%. The unpaid share is not given to anyone else.` });
   }
   checks.push(...writerChecks);
 
@@ -511,7 +539,10 @@ export function calculateWeek(input: {
     managerChecks.push({ code: "no_bracket", severity: "warning", message: `Profit ${profit} does not fall in a manager bracket. Rate used is 0% until you set one.` });
   }
   if (week.manager.profitSales == null && !live) {
-    managerChecks.push({ code: "manual_entry", severity: "warning", message: "Profit sales are not in the Tekmetric snapshot yet. Enter them, or wait for the shop reader to post End of Day / Profit Details." });
+    managerChecks.push({ code: "manual_entry", severity: "warning", message: "Subtotal profit is not in the Tekmetric snapshot yet. Enter it, or wait for the shop reader to post End of Day." });
+  }
+  if (week.manager.profitSales == null && live?.source?.includes("total_minus_fees")) {
+    managerChecks.push({ code: "profit_fallback", severity: "warning", message: "End of Day had no Subtotal row. Profit uses Total Profit $ minus the Fees row profit." });
   }
   const rate = week.manager.rateOverride ?? bracketRate;
   if (week.manager.rateOverride != null && Math.abs(week.manager.rateOverride - bracketRate) > 1e-9) {
@@ -537,7 +568,7 @@ export function calculateWeek(input: {
   );
   return {
     techs,
-    writers: { sales: writerSalesTotal, commission, baseSalaries, pool, people, checks: writerChecks },
+    writers: { sales: writerSalesTotal, commission, baseSalaries, pool, undistributed, people, checks: writerChecks },
     manager: { name: settings.manager.name, profitSales, partsOther, sublet, profit, bracketRate, rate, pay: managerPay, source: managerSource, partsCost: live?.partsCost ?? 0, checks: managerChecks },
     drivers,
     checks,

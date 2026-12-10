@@ -17,6 +17,8 @@ export type TechPlan = {
   baseKind: "none" | "fixed" | "hourly";
   baseAmount: number;
   baseRate: number;
+  /** QuickBooks split. Billed-hours line = tier total − this rate × billed hours. */
+  baseHourlyRate: number;
   /**
    * When true, the tech is paid at least the base. The bonus is only production above the base
    * and is never negative. Stacy and Andrew use this. Everyone else follows the sheet:
@@ -29,8 +31,15 @@ export type WriterPlan = {
   id: string;
   name: string;
   aliases: string[];
+  /** Default weekly base: salary portion, or a starting hourly total. The week can override it. */
   baseSalary: number;
-  /** Share of the commission pool, in percent (70 means 70%). */
+  /** salary: a salary portion. hourly: enter that week's hourly total pay. */
+  payStyle: "salary" | "hourly";
+  /** YYYY-MM-DD. Tenure as of the pay week sets the leftover share. */
+  hireDate: string;
+  /** Posted sales of writers in the pool are combined. A service manager is left out. */
+  inPool: boolean;
+  /** Kept so older saved settings still load. Pay uses tenure, not this percent. */
   splitPercent: number;
 };
 
@@ -39,7 +48,7 @@ export type ManagerBracket = {
   min: number;
   /** Inclusive upper bound. Null means no upper bound. */
   max: number | null;
-  /** Decimal rate. 0.01 is 1%. */
+  /** Decimal rate. 0.01 is 1%. The rate applies to the whole profit amount. */
   rate: number;
 };
 
@@ -137,6 +146,8 @@ export type WeekState = {
   writerSales: Record<string, number>;
   /** Combined writer base for this week. Null uses the settings default. */
   writerBaseSalaries: number | null;
+  /** Per-writer base for this week. Missing key uses that writer's default. */
+  writerBases: Record<string, number>;
   manager: {
     profitSales: number | null;
     partsOther: number | null;
@@ -179,7 +190,8 @@ export type PayrollCheck = {
     | "sheet_missing"
     | "direct_commission"
     | "unknown_category"
-    | "invoice_detail";
+    | "invoice_detail"
+    | "profit_fallback";
   severity: "warning" | "error";
   message: string;
   employee?: string;
@@ -196,6 +208,7 @@ export const emptyWeekState = (): WeekState => ({
   baseHourOverrides: {},
   writerSales: {},
   writerBaseSalaries: null,
+  writerBases: {},
   manager: { profitSales: null, partsOther: null, sublet: null, rateOverride: null },
   adjustments: [],
 });

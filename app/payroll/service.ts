@@ -97,6 +97,7 @@ export async function payrollFor(db: Sql, weekStart: string, settings?: PayrollS
   const sources = await loadSources(db, weekStart);
   const financials = await readShopFinancials(db, weekStart);
   const today = centralCalendarDay();
+  const range = payWeekContaining(weekStart, resolved.weekStartDay);
   const payroll = calculateWeek({
     settings: resolved,
     week,
@@ -105,11 +106,11 @@ export async function payrollFor(db: Sql, weekStart: string, settings?: PayrollS
     writerSales: salesFor(resolved, week, sources),
     tows,
     today,
+    asOf: range.end,
     managerLive: financials,
   });
   const present = new Set(tows.map((call) => call.driverId));
   payroll.checks.push(...sheetMissingChecks({ settings: resolved, weekStart, today, driversWithEntries: present }));
-  const range = payWeekContaining(weekStart, resolved.weekStartDay);
   return {
     weekStart: range.start,
     weekEnd: range.end,

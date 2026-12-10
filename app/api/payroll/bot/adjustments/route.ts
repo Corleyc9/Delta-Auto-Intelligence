@@ -18,7 +18,8 @@ export async function POST(request: Request) {
   const writerItems = listed.filter((entry) => String((entry as { kind?: unknown }).kind || "") === "writer_base");
   const otherItems = listed.filter((entry) => String((entry as { kind?: unknown }).kind || "") !== "writer_base");
   const hasWriterField = Object.prototype.hasOwnProperty.call(body, "writerBaseSalaries");
-  if (!hasWriterField && writerItems.length === 0 && otherItems.length === 0) {
+  const hasWriterBases = body.writerBases != null && typeof body.writerBases === "object";
+  if (!hasWriterField && !hasWriterBases && writerItems.length === 0 && otherItems.length === 0) {
     return Response.json({ error: "items is required" }, { status: 400 });
   }
   let writerBase: number | null | undefined;
@@ -55,7 +56,19 @@ export async function POST(request: Request) {
     employeeId = employee.id;
   }
   if (writerBase !== undefined) week.writerBaseSalaries = writerBase;
+  if (hasWriterBases) {
+    const next = { ...week.writerBases };
+    for (const [id, raw] of Object.entries(body.writerBases as Record<string, unknown>)) {
+      if (raw === null || raw === "") delete next[id];
+      else {
+        const amount = Number(raw);
+        if (!Number.isFinite(amount)) return Response.json({ error: `${id} base must be a number` }, { status: 400 });
+        next[id] = amount;
+      }
+    }
+    week.writerBases = next;
+  }
   await writeWeek(guard.db, weekStart, week, guard.actor, "adjust");
   const bundle = await payrollFor(guard.db, weekStart, settings);
-  return Response.json({ ok: true, weekStart, employee: employeeId, writerBaseSalaries: week.writerBaseSalaries, payroll: bundle.payroll });
+  return Response.json({ ok: true, weekStart, employee: employeeId, writerBaseSalaries: week.writerBaseSalaries, writerBases: week.writerBases, payroll: bundle.payroll });
 }

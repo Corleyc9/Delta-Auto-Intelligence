@@ -1,4 +1,4 @@
-import { defaultSettings, managerBrackets, previousManagerBrackets } from "./defaults.ts";
+import { defaultSettings, managerBrackets, supersededManagerBrackets } from "./defaults.ts";
 import type { PayrollActor } from "./access.ts";
 import { mergeInvoiceFees, payWeekContaining, type InvoiceFeePatch, type TowCall } from "./engine.ts";
 import { emptyWeekState, type ManagerBracket, type PayrollSettings, type RequestStatus, type WeekState } from "./types.ts";
@@ -18,7 +18,7 @@ function sameBrackets(left: ManagerBracket[], right: ManagerBracket[]): boolean 
 }
 
 function bracketsFrom(stored: ManagerBracket[] | undefined): ManagerBracket[] {
-  if (!stored?.length || sameBrackets(stored, previousManagerBrackets())) return managerBrackets();
+  if (!stored?.length || supersededManagerBrackets().some((chart) => sameBrackets(stored, chart))) return managerBrackets();
   return stored;
 }
 
@@ -32,10 +32,24 @@ export function mergeSettings(stored: Partial<PayrollSettings> | null | undefine
     writers: {
       ...base.writers,
       ...(stored.writers ?? {}),
-      people: stored.writers?.people?.length ? stored.writers.people : base.writers.people,
+      people: stored.writers?.people?.length
+        ? stored.writers.people.map((person) => {
+          const fallback = base.writers.people.find((item) => item.id === person.id);
+          return {
+            payStyle: "salary" as const,
+            inPool: true,
+            hireDate: "",
+            baseSalary: 0,
+            splitPercent: 0,
+            ...(fallback ?? {}),
+            ...person,
+            hireDate: person.hireDate || fallback?.hireDate || "",
+          };
+        })
+        : base.writers.people,
     },
     manager: { ...base.manager, ...(stored.manager ?? {}), brackets: bracketsFrom(stored.manager?.brackets) },
-    technicians: stored.technicians?.length ? stored.technicians : base.technicians,
+    technicians: stored.technicians?.length ? stored.technicians.map((tech) => ({ baseHourlyRate: 0, ...tech })) : base.technicians,
     drivers: stored.drivers?.length ? stored.drivers : base.drivers,
     holidays: stored.holidays?.length ? stored.holidays : base.holidays,
     excludedCategories: stored.excludedCategories?.length ? stored.excludedCategories : base.excludedCategories,
@@ -54,6 +68,7 @@ export function normalizeWeek(raw: unknown): WeekState {
     baseHourOverrides: value.baseHourOverrides ?? {},
     writerSales: value.writerSales ?? {},
     writerBaseSalaries: value.writerBaseSalaries ?? null,
+    writerBases: value.writerBases ?? {},
     manager: { ...empty.manager, ...(value.manager ?? {}) },
     adjustments: value.adjustments ?? [],
   };
