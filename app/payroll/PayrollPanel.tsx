@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { centralCalendarDay } from "../lib/calendar";
 import { defaultSettings } from "./defaults";
 import { calculateWeek, formatClock, parseClock, payWeekContaining, sheetMissingChecks, weekCsv, type TowCall } from "./engine";
-import { pinScreenForStatus } from "./pin";
+import { PIN_STATUS_TIMEOUT_MS, payrollSessionRequest, pinScreenForStatus, pinStatusTimeout } from "./pin";
 import { reconcileTows } from "./reconcile";
 import { overpaymentReport, towBacktest } from "./report";
 import historyJson from "./sheet-history.json";
@@ -56,19 +56,44 @@ export default function PayrollPanel(_props: { weekly?: unknown; lastWeek?: unkn
     if (data?.lockedUntil) setPinError("Too many attempts. Payroll is locked for 15 minutes.");
   }
 
-  function requestPinStatus() {
-    return fetch("/api/payroll/session", { cache: "no-store", headers: { "Cache-Control": "no-store" } }).then(async (response) => {
+  function readPinStatus() {
+    const request = payrollSessionRequest();
+    let pending: Promise<Response>;
+    try {
+      pending = fetch(request.url, request.init);
+    } catch {
+      setPinState("error");
+      setPinError("Could not check the payroll PIN.");
+      return Promise.resolve();
+    }
+    const deadline = pinStatusTimeout(PIN_STATUS_TIMEOUT_MS);
+    return Promise.race([pending, deadline.promise]).then(async (response) => {
+      deadline.cancel();
       applyPinStatus(response, await response.json().catch(() => null));
-    }).catch(() => { setPinState("error"); setPinError("Could not check the payroll PIN."); });
+    }).catch((caught) => {
+      deadline.cancel();
+      setPinState("error");
+      setPinError(caught instanceof Error && caught.message === "timeout" ? "Checking the payroll PIN timed out." : "Could not check the payroll PIN.");
+    });
   }
 
   useEffect(() => {
     let cancel = false;
-    fetch("/api/payroll/session", { cache: "no-store", headers: { "Cache-Control": "no-store" } }).then(async (response) => {
+    const request = payrollSessionRequest();
+    const deadline = pinStatusTimeout(PIN_STATUS_TIMEOUT_MS);
+    const pending = Promise.resolve().then(() => fetch(request.url, request.init));
+    Promise.race([pending, deadline.promise]).then(async (response) => {
+      deadline.cancel();
       const data = await response.json().catch(() => null);
       if (!cancel) applyPinStatus(response, data);
-    }).catch(() => { if (!cancel) { setPinState("error"); setPinError("Could not check the payroll PIN."); } });
-    return () => { cancel = true; };
+    }).catch((caught) => {
+      deadline.cancel();
+      if (!cancel) {
+        setPinState("error");
+        setPinError(caught instanceof Error && caught.message === "timeout" ? "Checking the payroll PIN timed out." : "Could not check the payroll PIN.");
+      }
+    });
+    return () => { cancel = true; deadline.cancel(); };
   }, []);
 
   useEffect(() => {
@@ -136,7 +161,7 @@ export default function PayrollPanel(_props: { weekly?: unknown; lastWeek?: unkn
   }
 
   const locked = Boolean(week.locked || week.finalized);
-  if (pinState !== "ready") return <PinGate state={pinState} message={pinError} firstPin={createFirst} onUnlocked={() => { setPinError(""); setCreateFirst(""); setPinState("ready"); }} onMessage={setPinError} onRetry={() => { setPinState("loading"); setPinError(""); void requestPinStatus(); }} onStartCreate={(pin) => { setCreateFirst(pin); setPinSource("create"); setPinState("create"); setPinError(pin ? "Enter the same PIN again." : ""); }} />;
+  if (pinState !== "ready") return <PinGate state={pinState} message={pinError} firstPin={createFirst} onUnlocked={() => { setPinError(""); setCreateFirst(""); setPinState("ready"); }} onMessage={setPinError} onRetry={() => { setPinState("loading"); setPinError(""); void readPinStatus(); }} onStartCreate={(pin) => { setCreateFirst(pin); setPinSource("create"); setPinState("create"); setPinError(pin ? "Enter the same PIN again." : ""); }} />;
 
   return <section className="payroll-page">
     <div className="page-heading no-print">
@@ -552,14 +577,14 @@ function PinGate({ state, message, firstPin, onUnlocked, onMessage, onRetry, onS
       const chosen = first || firstPin;
       if (pin.length < 4) { onMessage("Use 4 to 8 digits."); return; }
       if (!chosen) { setFirst(pin); onMessage("Enter the same PIN again."); return; }
-      const response = await fetch("/api/payroll/session", { method: "POST", headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }, body: JSON.stringify({ action: "create", pin: chosen, confirm: pin }) });
+      const response = await fetch("/api/payroll/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "create", pin: chosen, confirm: pin }) });
       const data = await response.json().catch(() => null);
       if (response.ok) { onUnlocked(); return; }
       setFirst("");
       onMessage(data?.error || "Could not save the PIN.");
       return;
     }
-    const response = await fetch("/api/payroll/session", { method: "POST", headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }, body: JSON.stringify({ pin }) });
+    const response = await fetch("/api/payroll/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }) });
     const data = await response.json().catch(() => null);
     if (response.ok) { onUnlocked(); return; }
     if (response.status === 409 && data?.source === "create") { onStartCreate(pin.length >= 4 ? pin : ""); return; }

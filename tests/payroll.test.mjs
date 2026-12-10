@@ -18,7 +18,7 @@ import {
   writerTenure,
   writeAllowed,
 } from "../app/payroll/engine.ts";
-import { authorizeBotKey, hashBotKey, hashPin, pinAttempt, payrollSessionValid, payrollSessionCookie, pinScreenForStatus, randomBotKey, verifyPin, verifyStoredPin } from "../app/payroll/pin.ts";
+import { authorizeBotKey, hashBotKey, hashPin, pinAttempt, payrollSessionValid, payrollSessionCookie, payrollSessionRequest, pinScreenForStatus, pinStatusTimeout, randomBotKey, verifyPin, verifyStoredPin } from "../app/payroll/pin.ts";
 import { rowsFromXlsx } from "../app/payroll/xlsx.ts";
 import { callAnalysisCalls, parseCsv, towbookCalls } from "../app/payroll/towbook.ts";
 import { reconcileTows } from "../app/payroll/reconcile.ts";
@@ -584,6 +584,12 @@ test("payroll PIN compare and lockout", async () => {
   assert.equal(pinScreenForStatus(200, { configured: false, source: "create" }), "create");
   assert.equal(pinScreenForStatus(200, { configured: true, source: "stored", authenticated: false }), "enter");
   assert.equal(pinScreenForStatus(200, { configured: true, source: "secret", authenticated: true }), "ready");
+  const statusRequest = payrollSessionRequest(5);
+  assert.equal(statusRequest.url, "/api/payroll/session?_=5");
+  assert.equal(statusRequest.init.cache, undefined);
+  assert.equal(statusRequest.init.headers, undefined);
+  const deadline = pinStatusTimeout(15);
+  await assert.rejects(deadline.promise, /timeout/);
 });
 
 test("prior PTO rates are earned tiers from earlier sheet weeks", () => {
