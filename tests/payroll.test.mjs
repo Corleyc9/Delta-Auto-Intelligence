@@ -18,7 +18,7 @@ import {
   writerTenure,
   writeAllowed,
 } from "../app/payroll/engine.ts";
-import { authorizeBotKey, hashBotKey, hashPin, pinAttempt, payrollSessionValid, payrollSessionCookie, randomBotKey, verifyPin, verifyStoredPin } from "../app/payroll/pin.ts";
+import { authorizeBotKey, hashBotKey, hashPin, pinAttempt, payrollSessionValid, payrollSessionCookie, pinScreenForStatus, randomBotKey, verifyPin, verifyStoredPin } from "../app/payroll/pin.ts";
 import { rowsFromXlsx } from "../app/payroll/xlsx.ts";
 import { callAnalysisCalls, parseCsv, towbookCalls } from "../app/payroll/towbook.ts";
 import { reconcileTows } from "../app/payroll/reconcile.ts";
@@ -579,6 +579,11 @@ test("payroll PIN compare and lockout", async () => {
   const replacement = randomBotKey();
   assert.equal(await authorizeBotKey(botKey, "", await hashBotKey(replacement)), "invalid");
   assert.equal(await authorizeBotKey(replacement, "", await hashBotKey(replacement)), "ok");
+  assert.equal(pinScreenForStatus(0, null), "error");
+  assert.equal(pinScreenForStatus(401, { error: "Sign in required" }), "error");
+  assert.equal(pinScreenForStatus(200, { configured: false, source: "create" }), "create");
+  assert.equal(pinScreenForStatus(200, { configured: true, source: "stored", authenticated: false }), "enter");
+  assert.equal(pinScreenForStatus(200, { configured: true, source: "secret", authenticated: true }), "ready");
 });
 
 test("prior PTO rates are earned tiers from earlier sheet weeks", () => {

@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { centralCalendarDay } from "../lib/calendar";
 import { defaultSettings } from "./defaults";
 import { calculateWeek, formatClock, parseClock, payWeekContaining, sheetMissingChecks, weekCsv, type TowCall } from "./engine";
+import { pinScreenForStatus } from "./pin";
 import { reconcileTows } from "./reconcile";
 import { overpaymentReport, towBacktest } from "./report";
 import historyJson from "./sheet-history.json";
@@ -40,20 +41,34 @@ export default function PayrollPanel(_props: { weekly?: unknown; lastWeek?: unkn
   const [bundle, setBundle] = useState<Bundle | null>(null);
   const [error, setError] = useState("");
   const [savedAt, setSavedAt] = useState("");
-  const [pinState, setPinState] = useState<"loading" | "create" | "enter" | "ready">("loading");
+  const [pinState, setPinState] = useState<"loading" | "create" | "enter" | "ready" | "error">("loading");
   const [pinSource, setPinSource] = useState<"secret" | "stored" | "create">("create");
   const [pinError, setPinError] = useState("");
+  const [createFirst, setCreateFirst] = useState("");
   const range = payWeekContaining(weekDate, settings.weekStartDay);
 
+  function applyPinStatus(response: Response, data: { configured?: boolean; source?: string; authenticated?: boolean; error?: string; lockedUntil?: string } | null) {
+    const screen = pinScreenForStatus(response.status, data);
+    if (screen === "error") { setPinState("error"); setPinError(data?.error || "Could not check the payroll PIN."); return; }
+    if (screen === "create") { setPinState("create"); setPinSource("create"); return; }
+    setPinSource(data?.source === "secret" ? "secret" : "stored");
+    setPinState(screen);
+    if (data?.lockedUntil) setPinError("Too many attempts. Payroll is locked for 15 minutes.");
+  }
+
+  function requestPinStatus() {
+    return fetch("/api/payroll/session", { cache: "no-store", headers: { "Cache-Control": "no-store" } }).then(async (response) => {
+      applyPinStatus(response, await response.json().catch(() => null));
+    }).catch(() => { setPinState("error"); setPinError("Could not check the payroll PIN."); });
+  }
+
   useEffect(() => {
-    fetch("/api/payroll/session", { cache: "no-store" }).then((response) => response.json()).then((data) => {
-      if (!data.configured || data.source === "create") { setPinState("create"); setPinSource("create"); }
-      else {
-        setPinSource(data.source === "secret" ? "secret" : "stored");
-        setPinState(data.authenticated ? "ready" : "enter");
-      }
-      if (data.lockedUntil) setPinError("Too many attempts. Payroll is locked for 15 minutes.");
-    }).catch(() => setPinState("enter"));
+    let cancel = false;
+    fetch("/api/payroll/session", { cache: "no-store", headers: { "Cache-Control": "no-store" } }).then(async (response) => {
+      const data = await response.json().catch(() => null);
+      if (!cancel) applyPinStatus(response, data);
+    }).catch(() => { if (!cancel) { setPinState("error"); setPinError("Could not check the payroll PIN."); } });
+    return () => { cancel = true; };
   }, []);
 
   useEffect(() => {
@@ -121,7 +136,7 @@ export default function PayrollPanel(_props: { weekly?: unknown; lastWeek?: unkn
   }
 
   const locked = Boolean(week.locked || week.finalized);
-  if (pinState !== "ready") return <PinGate state={pinState} message={pinError} onUnlocked={() => { setPinError(""); setPinState("ready"); }} onMessage={setPinError} />;
+  if (pinState !== "ready") return <PinGate state={pinState} message={pinError} firstPin={createFirst} onUnlocked={() => { setPinError(""); setCreateFirst(""); setPinState("ready"); }} onMessage={setPinError} onRetry={() => { setPinState("loading"); setPinError(""); void requestPinStatus(); }} onStartCreate={(pin) => { setCreateFirst(pin); setPinSource("create"); setPinState("create"); setPinError(pin ? "Enter the same PIN again." : ""); }} />;
 
   return <section className="payroll-page">
     <div className="page-heading no-print">
@@ -530,32 +545,38 @@ function Keypad({ onSubmit }: { onSubmit: (pin: string) => void }) {
   </>;
 }
 
-function PinGate({ state, message, onUnlocked, onMessage }: { state: "loading" | "create" | "enter"; message: string; onUnlocked: () => void; onMessage: (value: string) => void }) {
-  const [first, setFirst] = useState("");
+function PinGate({ state, message, firstPin, onUnlocked, onMessage, onRetry, onStartCreate }: { state: "loading" | "create" | "enter" | "error"; message: string; firstPin: string; onUnlocked: () => void; onMessage: (value: string) => void; onRetry: () => void; onStartCreate: (pin: string) => void }) {
+  const [first, setFirst] = useState(firstPin);
   async function submit(pin: string) {
     if (state === "create") {
+      const chosen = first || firstPin;
       if (pin.length < 4) { onMessage("Use 4 to 8 digits."); return; }
-      if (!first) { setFirst(pin); onMessage("Enter the same PIN again."); return; }
-      const response = await fetch("/api/payroll/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "create", pin: first, confirm: pin }) });
-      const data = await response.json();
+      if (!chosen) { setFirst(pin); onMessage("Enter the same PIN again."); return; }
+      const response = await fetch("/api/payroll/session", { method: "POST", headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }, body: JSON.stringify({ action: "create", pin: chosen, confirm: pin }) });
+      const data = await response.json().catch(() => null);
       if (response.ok) { onUnlocked(); return; }
       setFirst("");
-      onMessage(data.error || "Could not save the PIN.");
+      onMessage(data?.error || "Could not save the PIN.");
       return;
     }
-    const response = await fetch("/api/payroll/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }) });
-    const data = await response.json();
+    const response = await fetch("/api/payroll/session", { method: "POST", headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }, body: JSON.stringify({ pin }) });
+    const data = await response.json().catch(() => null);
     if (response.ok) { onUnlocked(); return; }
-    onMessage(data.error || "Incorrect PIN.");
+    if (response.status === 409 && data?.source === "create") { onStartCreate(pin.length >= 4 ? pin : ""); return; }
+    onMessage(data?.error || "Incorrect PIN.");
   }
   return <section className="payroll-lock"><div className="payroll-lock-card">
     <div className="login-mark">#</div>
     <p className="eyebrow">PAYROLL</p>
-    <h2>{state === "create" ? "Create your payroll PIN" : "Enter payroll PIN"}</h2>
+    <h2>{state === "create" ? "Create your payroll PIN" : state === "enter" ? "Enter payroll PIN" : "Payroll"}</h2>
     {state === "loading" && <p>Checking access.</p>}
-    {state === "create" && <p>{first ? "Enter the same PIN again." : "Choose 4 to 8 digits. This PIN is saved for this shop."}</p>}
-    {state !== "loading" && <Keypad onSubmit={(pin) => void submit(pin)} />}
-    {message && <div className="login-error">{message}</div>}
+    {state === "error" && <>
+      <p>{message || "Could not check the payroll PIN."}</p>
+      <button type="button" onClick={onRetry}>Retry</button>
+    </>}
+    {state === "create" && <p>{(first || firstPin) ? "Enter the same PIN again." : "Choose 4 to 8 digits. This PIN is saved for this shop."}</p>}
+    {(state === "create" || state === "enter") && <Keypad onSubmit={(pin) => void submit(pin)} />}
+    {state !== "error" && message && <div className="login-error">{message}</div>}
   </div></section>;
 }
 
