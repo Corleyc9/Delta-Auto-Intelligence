@@ -89,7 +89,14 @@ export async function payrollSessionValid(cookieHeader: string | null, pin: stri
   return timingSafeEqual(signature, await hmac(pin, expires));
 }
 
-export const PIN_HASH_ITERATIONS = 100_000;
+/**
+ * Workers Free allows 10ms of CPU. PBKDF2-SHA256 at 100,000 iterations takes
+ * about 20–30ms, and Cloudflare replaces that request with an HTML Error 1102
+ * page the keypad cannot read. Counts above 100,000 also throw NotSupportedError.
+ * 10,000 iterations is about 2ms. Never ask for more than the platform cap.
+ */
+export const PIN_HASH_ITERATIONS = 10_000;
+export const PIN_HASH_ITERATION_CAP = 100_000;
 
 function hex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -101,12 +108,27 @@ function bytesFromHex(value: string): Uint8Array {
   return bytes;
 }
 
+export function pinSaveError(status: number, body: string): string {
+  const trimmed = body.trim();
+  if (trimmed) {
+    try {
+      const parsed = JSON.parse(trimmed) as { error?: unknown; message?: unknown };
+      const message = typeof parsed.error === "string" ? parsed.error : typeof parsed.message === "string" ? parsed.message : "";
+      if (message.trim()) return message.trim();
+    } catch { /* HTML or plain text from the Worker */ }
+    const plain = trimmed.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    if (plain) return plain.slice(0, 180);
+  }
+  return `Could not save the PIN (${status}).`;
+}
+
 /** Salted PBKDF2 hash. The PIN itself is not returned. */
 export async function hashPin(pin: string, iterations = PIN_HASH_ITERATIONS): Promise<{ salt: string; hash: string; iterations: number }> {
+  const rounds = Math.min(Math.max(1, Math.floor(iterations)), PIN_HASH_ITERATION_CAP);
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations, hash: "SHA-256" }, key, 256);
-  return { salt: hex(salt), hash: hex(new Uint8Array(bits)), iterations };
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: rounds, hash: "SHA-256" }, key, 256);
+  return { salt: hex(salt), hash: hex(new Uint8Array(bits)), iterations: rounds };
 }
 
 export async function verifyStoredPin(pin: string, salt: string, hash: string, iterations: number): Promise<boolean> {

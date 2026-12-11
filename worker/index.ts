@@ -2,6 +2,7 @@
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
 import { sessionSecretFrom, techGate, writerSessionValid } from "../app/lib/tech-session";
+import { payrollNoStore } from "../app/payroll/no-store";
 
 interface Env {
   ASSETS: Fetcher;
@@ -49,12 +50,7 @@ const worker = {
 
     const response = await handler.fetch(request, env, ctx);
     const path = url.pathname.replace(/\/$/, "") || "/";
-    if (path === "/payroll" || path.startsWith("/api/payroll")) {
-      const headers = new Headers(response.headers);
-      headers.set("Cache-Control", "private, no-store");
-      headers.set("CDN-Cache-Control", "no-store");
-      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
-    }
+    if (path === "/payroll" || path.startsWith("/api/payroll")) return payrollNoStore(response);
     return response;
   },
   /** Cron trigger (wrangler.toml [triggers], every 15 min). Re-matches Bay Scan scans the reader has not synced yet. */

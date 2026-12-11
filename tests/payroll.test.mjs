@@ -18,7 +18,8 @@ import {
   writerTenure,
   writeAllowed,
 } from "../app/payroll/engine.ts";
-import { authorizeBotKey, hashBotKey, hashPin, pinAttempt, payrollSessionValid, payrollSessionCookie, payrollSessionRequest, pinScreenForStatus, pinStatusTimeout, randomBotKey, verifyPin, verifyStoredPin } from "../app/payroll/pin.ts";
+import { payrollNoStore } from "../app/payroll/no-store.ts";
+import { PIN_HASH_ITERATIONS, PIN_HASH_ITERATION_CAP, authorizeBotKey, hashBotKey, hashPin, pinAttempt, payrollSessionValid, payrollSessionCookie, payrollSessionRequest, pinSaveError, pinScreenForStatus, pinStatusTimeout, randomBotKey, verifyPin, verifyStoredPin } from "../app/payroll/pin.ts";
 import { rowsFromXlsx } from "../app/payroll/xlsx.ts";
 import { callAnalysisCalls, parseCsv, towbookCalls } from "../app/payroll/towbook.ts";
 import { reconcileTows } from "../app/payroll/reconcile.ts";
@@ -590,6 +591,18 @@ test("payroll PIN compare and lockout", async () => {
   assert.equal(statusRequest.init.headers, undefined);
   const deadline = pinStatusTimeout(15);
   await assert.rejects(deadline.promise, /timeout/);
+  assert.equal(PIN_HASH_ITERATIONS, 10_000);
+  assert.ok(PIN_HASH_ITERATIONS <= PIN_HASH_ITERATION_CAP);
+  assert.equal(pinSaveError(500, "<html>Error 1101</html>"), "Error 1101");
+  assert.equal(pinSaveError(503, "<html><title>Worker exceeded resource limits</title>Error 1102</html>"), "Worker exceeded resource limits Error 1102");
+  assert.equal(pinSaveError(500, JSON.stringify({ error: "Pbkdf2 failed: iteration counts above 100000 are not supported" })), "Pbkdf2 failed: iteration counts above 100000 are not supported");
+  assert.equal(pinSaveError(500, ""), "Could not save the PIN (500).");
+  const saved = payrollNoStore(Response.json({ ok: true }, { headers: { "Set-Cookie": "delta_payroll_session=1.sig; Path=/; HttpOnly; Secure; SameSite=Strict" } }));
+  assert.equal(saved.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(saved.headers.getSetCookie(), ["delta_payroll_session=1.sig; Path=/; HttpOnly; Secure; SameSite=Strict"]);
+  const overCap = await hashPin("1357", PIN_HASH_ITERATION_CAP + 50);
+  assert.equal(overCap.iterations, PIN_HASH_ITERATION_CAP);
+  assert.equal(await verifyStoredPin("1357", overCap.salt, overCap.hash, overCap.iterations), true);
 });
 
 test("prior PTO rates are earned tiers from earlier sheet weeks", () => {
