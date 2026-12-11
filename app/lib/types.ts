@@ -96,6 +96,16 @@ export type LotWalkSummary = {
   needsManualId?: number;
 };
 
+export type LotWalkPhoto = {
+  id: number;
+  auditId: number;
+  filename: string;
+  contentType: string;
+  size: number;
+  caption: string;
+  createdAt: string;
+};
+
 export type LotWalkAudit = {
   id: number;
   status: "uploaded" | "processing" | "complete" | "failed";
@@ -105,6 +115,8 @@ export type LotWalkAudit = {
   errorDetail: string | null;
   createdAt: string;
   updatedAt: string;
+  photos: LotWalkPhoto[];
+  photoCount: number;
 };
 
 export type LotWalkActionItem = {

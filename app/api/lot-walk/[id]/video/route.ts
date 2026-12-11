@@ -25,6 +25,9 @@ export async function GET(
     "SELECT video_key, video_filename FROM lot_walk_audits WHERE id = ?",
   ).bind(id).first<Record<string, unknown>>();
   if (!row) return Response.json({ error: "Not found" }, { status: 404 });
+  if (!String(row.video_key || "")) {
+    return Response.json({ error: "This lot walk has pictures, not a video." }, { status: 404 });
+  }
 
   const bucket = r2Bucket(env as Record<string, unknown>) as
     | { get: (key: string) => Promise<{ body: ReadableStream; httpMetadata?: { contentType?: string } } | null> }

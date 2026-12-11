@@ -16,6 +16,7 @@ import type {
   LiveSnapshot,
   LotWalkActionItem,
   LotWalkAudit,
+  LotWalkPhoto,
   LotWalkResult,
   Opportunity,
   Range,
@@ -47,6 +48,7 @@ import LeadsView from "./components/views/LeadsView";
 import WritersView from "./components/views/WritersView";
 import ScheduleHistoryView from "./components/views/ScheduleHistoryView";
 import LotWalkView from "./components/views/LotWalkView";
+import { compressLotWalkPhoto, uploadLotWalkPhotoFile } from "./lib/lot-walk-image";
 import WeeklyRollupView from "./components/views/WeeklyRollupView";
 import TechBoardPanel from "./tech-board/TechBoardPanel";
 import { DashboardContext } from "./dashboard-context";
@@ -89,6 +91,13 @@ export default function Home() {
   const [lotWalkResultMessage, setLotWalkResultMessage] = useState("");
   const [lotWalkRoInputs, setLotWalkRoInputs] = useState<Record<number, string>>({});
   const [lotWalkAssigningIndex, setLotWalkAssigningIndex] = useState<number | null>(null);
+  const [lotWalkUploadKind, setLotWalkUploadKind] = useState<"video" | "photos">("video");
+  const [lotWalkUploadSaved, setLotWalkUploadSaved] = useState(0);
+  const [lotWalkDetailLoading, setLotWalkDetailLoading] = useState(false);
+  const [lotWalkPhotos, setLotWalkPhotos] = useState<LotWalkPhoto[]>([]);
+  const [lotWalkPhotoViewer, setLotWalkPhotoViewer] = useState<LotWalkPhoto | null>(null);
+  const [lotWalkPhotoBusyId, setLotWalkPhotoBusyId] = useState<number | null>(null);
+  const [lotWalkPhotoMessage, setLotWalkPhotoMessage] = useState("");
   const [scheduleSnapshots, setScheduleSnapshots] = useState<ScheduleSnapshot[]>([]);
   const [scheduleDate, setScheduleDate] = useState("");
   const [scheduleSnapshotId, setScheduleSnapshotId] = useState<number | null>(null);
@@ -871,14 +880,22 @@ export default function Home() {
     try {
       const response = await fetch("/api/lot-walk", { cache: "no-store" });
       const payload = response.ok ? await response.json() : null;
-      setLotWalkAudits(payload?.audits ?? []);
+      const audits = ((payload?.audits ?? []) as LotWalkAudit[]).map((audit) => {
+        const photos = Array.isArray(audit.photos) ? audit.photos : [];
+        return { ...audit, photos, photoCount: Number(audit.photoCount ?? photos.length) };
+      });
+      setLotWalkAudits(audits);
+      return audits;
     } catch {
       setLotWalkAudits([]);
+      return [];
     }
   }
 
   async function uploadLotWalkVideo(file: File) {
     setLotWalkUploading(true);
+    setLotWalkUploadKind("video");
+    setLotWalkUploadSaved(0);
     setLotWalkProgress(0);
     setLotWalkTransferred(0);
     setLotWalkUploadSize(file.size);
@@ -939,16 +956,153 @@ export default function Home() {
     }
   }
 
-  async function openLotWalkDetail(id: number) {
+  async function uploadLotWalkPhotos(files: File[], auditId?: number | null) {
+    const list = Array.from(files).filter((file) => file.size > 0);
+    if (!list.length) {
+      setLotWalkUploadKind("photos");
+      setLotWalkUploadName("Pictures");
+      setLotWalkError("Choose a picture from your camera or photo library.");
+      setLotWalkUploadComplete(false);
+      return;
+    }
+    const addingToOpenWalk = Boolean(auditId && auditId === lotWalkSelectedId);
+    setLotWalkUploading(true);
+    setLotWalkUploadKind("photos");
+    setLotWalkUploadSaved(0);
+    setLotWalkProgress(0);
+    setLotWalkTransferred(0);
+    setLotWalkUploadSize(list.length);
+    setLotWalkUploadName(list.length === 1 ? list[0].name : `${list.length} pictures`);
+    setLotWalkUploadComplete(false);
+    setLotWalkError("");
+    setLotWalkPhotoMessage("");
+    const failures: string[] = [];
+    let target = auditId ?? null;
+    let saved = 0;
+    try {
+      for (let index = 0; index < list.length; index += 1) {
+        const file = list[index];
+        let prepared: Blob;
+        try {
+          prepared = await compressLotWalkPhoto(file);
+        } catch (error) {
+          failures.push(`${file.name}: ${error instanceof Error ? error.message : "Could not prepare this picture."}`);
+          setLotWalkTransferred(index + 1);
+          setLotWalkProgress(Math.round(((index + 1) / list.length) * 100));
+          continue;
+        }
+        try {
+          const uploaded = await uploadLotWalkPhotoFile(prepared, file.name, target, (fraction) => {
+            setLotWalkProgress(Math.min(99, Math.round(((index + fraction) / list.length) * 100)));
+          });
+          target = uploaded.auditId;
+          saved += 1;
+          setLotWalkUploadSaved(saved);
+        } catch (error) {
+          failures.push(`${file.name}: ${error instanceof Error ? error.message : "Upload failed. Check the signal and try again."}`);
+        }
+        setLotWalkTransferred(index + 1);
+        setLotWalkProgress(Math.round(((index + 1) / list.length) * 100));
+      }
+      if (failures.length) {
+        const summary = saved > 0 ? `${saved} of ${list.length} pictures uploaded. ` : "";
+        setLotWalkError(`${summary}${failures[0]}`);
+      } else {
+        setLotWalkProgress(100);
+        setLotWalkUploadComplete(true);
+      }
+      await refreshLotWalkAudits();
+      if (saved > 0 && target) {
+        if (addingToOpenWalk) {
+          const response = await fetch(`/api/lot-walk/${target}`, { cache: "no-store" });
+          if (response.ok) {
+            const payload = await response.json();
+            setLotWalkPhotos(Array.isArray(payload?.photos) ? payload.photos : []);
+          }
+        } else {
+          await openLotWalkDetail(target, { keepUploadStatus: true });
+        }
+      }
+    } finally {
+      setLotWalkUploading(false);
+    }
+  }
+
+  async function openLotWalkDetail(id: number, options?: { keepUploadStatus?: boolean }) {
     setLotWalkSelectedId(id);
+    setLotWalkPhotoViewer(null);
     setLotWalkDetail(null);
+    setLotWalkPhotos([]);
     setLotWalkResultInput("");
     setLotWalkResultMessage("");
+    setLotWalkPhotoMessage("");
     setLotWalkRoInputs({});
-    const response = await fetch(`/api/lot-walk/${id}`, { cache: "no-store" });
-    if (!response.ok) return;
-    const payload = await response.json();
-    setLotWalkDetail(payload?.result ?? null);
+    if (!options?.keepUploadStatus) {
+      setLotWalkError("");
+      setLotWalkUploadComplete(false);
+      setLotWalkUploadName("");
+    }
+    setLotWalkDetailLoading(true);
+    try {
+      const response = await fetch(`/api/lot-walk/${id}`, { cache: "no-store" });
+      if (!response.ok) {
+        setLotWalkResultMessage("Could not open this lot walk.");
+        return;
+      }
+      const payload = await response.json();
+      setLotWalkDetail(payload?.result ?? null);
+      setLotWalkPhotos(Array.isArray(payload?.photos) ? payload.photos : []);
+    } catch {
+      setLotWalkResultMessage("Could not open this lot walk.");
+    } finally {
+      setLotWalkDetailLoading(false);
+    }
+  }
+
+  function closeLotWalk() {
+    setLotWalkSelectedId(null);
+    setLotWalkPhotoViewer(null);
+  }
+
+  async function deleteLotWalkPhoto(photoId: number) {
+    setLotWalkPhotoBusyId(photoId);
+    setLotWalkPhotoMessage("");
+    try {
+      const response = await fetch(`/api/lot-walk/photos/${photoId}`, { method: "DELETE" });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload?.error || "Could not remove that picture.");
+      const drop = (photos: LotWalkPhoto[]) => photos.filter((photo) => photo.id !== photoId);
+      setLotWalkPhotoViewer((current) => current?.id === photoId ? null : current);
+      setLotWalkPhotos((current) => drop(current));
+      setLotWalkAudits((current) => current.map((audit) => {
+        const photos = drop(audit.photos ?? []);
+        return { ...audit, photos, photoCount: photos.length };
+      }));
+    } catch (error) {
+      setLotWalkPhotoMessage(error instanceof Error ? error.message : "Could not remove that picture.");
+    } finally {
+      setLotWalkPhotoBusyId(null);
+    }
+  }
+
+  async function saveLotWalkPhotoCaption(photoId: number, caption: string) {
+    setLotWalkPhotoMessage("");
+    try {
+      const response = await fetch(`/api/lot-walk/photos/${photoId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ caption }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload?.error || "Could not save the note.");
+      const next = String(payload?.photo?.caption ?? caption);
+      const apply = (photos: LotWalkPhoto[]) => photos.map((photo) => photo.id === photoId ? { ...photo, caption: next } : photo);
+      setLotWalkPhotos((current) => apply(current));
+      setLotWalkAudits((current) => current.map((audit) => ({ ...audit, photos: apply(audit.photos ?? []) })));
+      setLotWalkPhotoViewer((current) => current?.id === photoId ? { ...current, caption: next } : current);
+    } catch (error) {
+      setLotWalkPhotoMessage(error instanceof Error ? error.message : "Could not save the note.");
+    }
   }
 
   async function saveLotWalkResult() {
@@ -1139,12 +1293,20 @@ export default function Home() {
       setLotWalkUploadName,
       lotWalkUploadComplete,
       setLotWalkUploadComplete,
+      lotWalkUploadKind,
+      lotWalkUploadSaved,
       lotWalkError,
       setLotWalkError,
       lotWalkSelectedId,
       setLotWalkSelectedId,
       lotWalkDetail,
       setLotWalkDetail,
+      lotWalkDetailLoading,
+      lotWalkPhotos,
+      lotWalkPhotoViewer,
+      setLotWalkPhotoViewer,
+      lotWalkPhotoBusyId,
+      lotWalkPhotoMessage,
       lotWalkResultInput,
       setLotWalkResultInput,
       lotWalkResultMessage,
@@ -1293,8 +1455,12 @@ export default function Home() {
       updateOpportunityStatus,
       refreshLotWalkAudits,
       uploadLotWalkVideo,
+      uploadLotWalkPhotos,
       openLotWalkDetail,
+      closeLotWalk,
       saveLotWalkResult,
+      deleteLotWalkPhoto,
+      saveLotWalkPhotoCaption,
       assignLotWalkRo,
       markLotWalkFixed,
       businessQueue,
