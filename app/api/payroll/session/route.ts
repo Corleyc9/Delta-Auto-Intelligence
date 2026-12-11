@@ -26,7 +26,7 @@ export async function GET() {
   if (dashboard instanceof Response) return withNoStore(dashboard);
   const signing = await payrollSigningKey();
   if (signing.source === "none") return Response.json({ configured: false, source: "create", authenticated: false }, { headers: noStore });
-  const { env } = await runtimeEnv();
+  const env = await runtimeEnv();
   await ensureSchema(env.DB);
   const state = await guardRow(env.DB as Sql);
   const locked = state.lockedUntil > Date.now();
@@ -54,7 +54,7 @@ async function acceptPin(db: Sql, supplied: string, signing: { key: string; sour
 export async function POST(request: Request) {
   const dashboard = await requireApiUser();
   if (dashboard instanceof Response) return dashboard;
-  const { env } = await runtimeEnv();
+  const env = await runtimeEnv();
   try {
     await ensureSchema(env.DB);
   } catch (error) {
