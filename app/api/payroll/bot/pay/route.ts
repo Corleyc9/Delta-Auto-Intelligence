@@ -1,10 +1,11 @@
 import { centralCalendarDay } from "@/app/lib/calendar";
 import { payWeekContaining } from "@/app/payroll/engine";
-import { guardBot, weekParam } from "@/app/payroll/guard";
+import { botFailure, guardBot, weekParam } from "@/app/payroll/guard";
 import { filterPayroll, payrollFor } from "@/app/payroll/service";
 import { readSettings } from "@/app/payroll/store";
 
 export async function GET(request: Request) {
+  try {
   const guard = await guardBot(request);
   if ("error" in guard) return guard.error;
   const url = new URL(request.url);
@@ -21,4 +22,7 @@ export async function GET(request: Request) {
     sources: bundle.sources,
     payroll: filterPayroll(bundle, employee),
   });
+  } catch (error) {
+    return botFailure(error);
+  }
 }

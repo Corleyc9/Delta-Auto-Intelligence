@@ -1,10 +1,11 @@
 import { centralCalendarDay } from "@/app/lib/calendar";
 import { findPerson, payWeekContaining, writeAllowed } from "@/app/payroll/engine";
-import { guardBot, weekParam } from "@/app/payroll/guard";
+import { botFailure, guardBot, weekParam } from "@/app/payroll/guard";
 import { isInvoiceFeePatch, parseCalls, parseInvoiceFees } from "@/app/payroll/mutate";
 import { readSettings, readTows, readWeek, replaceBatch, saveInvoiceFees } from "@/app/payroll/store";
 
 export async function GET(request: Request) {
+  try {
   const guard = await guardBot(request);
   if ("error" in guard) return guard.error;
   const url = new URL(request.url);
@@ -16,9 +17,13 @@ export async function GET(request: Request) {
   if (url.searchParams.get("driver") && !driver) return Response.json({ error: "Unknown driver" }, { status: 400 });
   const entries = await readTows(guard.db, weekStart, driver?.id ?? "");
   return Response.json({ weekStart, driver: driver?.id ?? null, entries });
+  } catch (error) {
+    return botFailure(error);
+  }
 }
 
 export async function POST(request: Request) {
+  try {
   const guard = await guardBot(request);
   if ("error" in guard) return guard.error;
   const body = await request.json() as Record<string, unknown>;
@@ -51,4 +56,7 @@ export async function POST(request: Request) {
   await replaceBatch(guard.db, weekStart, driver.id, batchId, parsed.calls, guard.actor);
   const entries = await readTows(guard.db, weekStart, driver.id);
   return Response.json({ ok: true, weekStart, driver: driver.id, batchId, entries });
+  } catch (error) {
+    return botFailure(error);
+  }
 }

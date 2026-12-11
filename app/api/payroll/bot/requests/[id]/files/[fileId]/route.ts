@@ -1,10 +1,11 @@
 import { requirePayroll } from "@/app/payroll-auth";
 import { payrollBotAuth } from "@/app/payroll/access";
-import { openDb } from "@/app/payroll/guard";
+import { botFailure, openDb } from "@/app/payroll/guard";
 import { readLocalAuth } from "@/app/payroll/store";
 import { r2Bucket } from "@/app/lib/r2";
 
 export async function GET(request: Request, context: { params: Promise<{ id: string; fileId: string }> }) {
+  try {
   const { env, db } = await openDb();
   if (request.headers.get("authorization")) {
     const denied = await payrollBotAuth(request.headers.get("authorization"), env.PAYROLL_BOT_KEY, (await readLocalAuth(db)).botKeyHash);
@@ -29,4 +30,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       "Cache-Control": "private, no-store",
     },
   });
+  } catch (error) {
+    return botFailure(error);
+  }
 }

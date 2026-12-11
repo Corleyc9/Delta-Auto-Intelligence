@@ -1,11 +1,12 @@
 import { centralCalendarDay } from "@/app/lib/calendar";
 import { findPerson, payWeekContaining, upsertAdjustments, writeAllowed } from "@/app/payroll/engine";
-import { guardBot } from "@/app/payroll/guard";
+import { botFailure, guardBot } from "@/app/payroll/guard";
 import { parseAdjustments } from "@/app/payroll/mutate";
 import { payrollFor } from "@/app/payroll/service";
 import { readSettings, readWeek, writeWeek } from "@/app/payroll/store";
 
 export async function POST(request: Request) {
+  try {
   const guard = await guardBot(request);
   if ("error" in guard) return guard.error;
   const body = await request.json() as Record<string, unknown>;
@@ -71,4 +72,7 @@ export async function POST(request: Request) {
   await writeWeek(guard.db, weekStart, week, guard.actor, "adjust");
   const bundle = await payrollFor(guard.db, weekStart, settings);
   return Response.json({ ok: true, weekStart, employee: employeeId, writerBaseSalaries: week.writerBaseSalaries, writerBases: week.writerBases, payroll: bundle.payroll });
+  } catch (error) {
+    return botFailure(error);
+  }
 }

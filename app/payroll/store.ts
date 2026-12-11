@@ -177,11 +177,13 @@ export async function writeWeek(db: Sql, weekStart: string, week: WeekState, act
 
 export async function readTows(db: Sql, weekStart: string, driverId = ""): Promise<TowCall[]> {
   const query = driverId
-    ? `SELECT entry_json FROM payroll_tow_entries WHERE week_start = ? AND driver_id = ? ORDER BY entry_date, id`
-    : `SELECT entry_json FROM payroll_tow_entries WHERE week_start = ? ORDER BY driver_id, entry_date, id`;
+    ? `SELECT entry_json FROM payroll_tow_entries WHERE week_start = ? AND driver_id = ?`
+    : `SELECT entry_json FROM payroll_tow_entries WHERE week_start = ?`;
   const bound = driverId ? db.prepare(query).bind(weekStart, driverId) : db.prepare(query).bind(weekStart);
   const rows = await bound.all<{ entry_json: string }>();
-  return (rows.results ?? []).map((row) => JSON.parse(row.entry_json) as TowCall);
+  return (rows.results ?? [])
+    .map((row) => JSON.parse(row.entry_json) as TowCall)
+    .sort((left, right) => left.driverId.localeCompare(right.driverId) || String(left.entryDate || "").localeCompare(String(right.entryDate || "")) || left.id.localeCompare(right.id));
 }
 
 export async function replaceBatch(db: Sql, weekStart: string, driverId: string, batchId: string, calls: TowCall[], actor: PayrollActor) {
