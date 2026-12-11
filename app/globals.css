@@ -107,6 +107,19 @@ button { color: inherit; }
   .side-rail, .topbar, .status-banners, .no-print { display: none !important; }
   .payroll-page, .payroll-tech, .payroll-wide-card { color: #111; background: #fff; }
 }
+.payroll-cash-banner { border-color: rgba(226, 182, 87, .7); background: rgba(226, 182, 87, .1); }
+.payroll-cash-needed { outline: 2px solid #e2b657; background: rgba(226, 182, 87, .08); }
+.payroll-cash-input { display: grid; gap: 4px; margin: 8px 0 12px; font-size: 14px; }
+.payroll-cash-input input { font-size: 22px; padding: 8px 10px; }
+.payroll-cash-input.quiet input { font-size: 16px; }
+.payroll-overrides { margin-top: 8px; }
+.payroll-overrides summary { cursor: pointer; color: var(--dim); font-size: 12px; letter-spacing: .04em; text-transform: uppercase; }
+.payroll-week-picker { display: grid; gap: 10px; margin-bottom: 14px; }
+.payroll-week-table { display: grid; gap: 4px; }
+.payroll-week-head, .payroll-week-table > button { display: grid; grid-template-columns: 1.4fr .6fr .7fr .7fr .7fr; gap: 8px; text-align: left; width: 100%; }
+.payroll-week-head { color: var(--dim); font-size: 10px; text-transform: uppercase; }
+.payroll-week-open { display: block; text-align: left; width: 100%; }
+.payroll-week-table > button.active { outline: 1px solid var(--green); }
 .payroll-input-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
 .payroll-input-grid.four { grid-template-columns: repeat(4, 1fr); }
 .payroll-result-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }

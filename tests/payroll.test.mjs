@@ -17,6 +17,7 @@ import {
   tenureShare,
   writerTenure,
   writeAllowed,
+  weekStartsForYear,
 } from "../app/payroll/engine.ts";
 import { payrollNoStore } from "../app/payroll/no-store.ts";
 import { PIN_HASH_ITERATIONS, PIN_HASH_ITERATION_CAP, authorizeBotKey, hashBotKey, hashPin, pinAttempt, payrollSessionValid, payrollSessionCookie, payrollSessionRequest, pinSaveError, pinScreenForStatus, pinStatusTimeout, randomBotKey, verifyPin, verifyStoredPin } from "../app/payroll/pin.ts";
@@ -370,6 +371,10 @@ test("QuickBooks billed-hours line is tier total minus the base hourly rate", ()
   assert.equal(corley.qbBilledHoursLine, 300);
   assert.equal(corley.nonWage, 505);
   assert.equal(corley.totalPay, 2405);
+  assert.equal(corley.cashPay, 500);
+  assert.equal(corley.checkPay, 2405);
+  assert.equal(corley.cashMode, "addition");
+  assert.equal(corley.qbBasePay, 1600);
   const busyCorley = calculateWeek({
     ...techInput({ stacy: 40, andrew: 40, cook: 40 }),
     hours: { corley: { hours: 40, source: "manual" } },
@@ -603,6 +608,54 @@ test("payroll PIN compare and lockout", async () => {
   const overCap = await hashPin("1357", PIN_HASH_ITERATION_CAP + 50);
   assert.equal(overCap.iterations, PIN_HASH_ITERATION_CAP);
   assert.equal(await verifyStoredPin("1357", overCap.salt, overCap.hash, overCap.iterations), true);
+});
+
+test("cash needed is a flag until an amount is typed, and Devin's cash stays off the QuickBooks lines", () => {
+  const settings = defaultSettings();
+  const fat = calculateWeek({
+    settings,
+    week: emptyWeekState(),
+    hours: { stacy: { hours: 60, source: "manual" }, andrew: { hours: 40, source: "manual" } },
+    priorRates: {},
+    writerSales: {},
+    tows: [],
+    today: "2026-12-10",
+  });
+  const stacy = fat.techs.find((person) => person.id === "stacy");
+  const andrew = fat.techs.find((person) => person.id === "andrew");
+  assert.ok(stacy.totalPay > 3000);
+  assert.equal(stacy.cashNeeded, true);
+  assert.equal(stacy.cashPay, 0);
+  assert.equal(stacy.checkPay, stacy.totalPay);
+  assert.equal(stacy.qbBilledHoursLine, money(stacy.totalPay - 1800));
+  assert.ok(stacy.checks.some((check) => check.code === "cash_needed"));
+  assert.ok(andrew.totalPay < 3000);
+  assert.equal(andrew.cashNeeded, false);
+  const typed = calculateWeek({
+    settings,
+    week: { ...emptyWeekState(), cashPay: { stacy: 800 } },
+    hours: { stacy: { hours: 60, source: "manual" } },
+    priorRates: {},
+    writerSales: {},
+    tows: [],
+    today: "2026-12-10",
+  }).techs.find((person) => person.id === "stacy");
+  assert.equal(typed.cashPay, 800);
+  assert.equal(typed.checkPay, money(typed.totalPay - 800));
+  assert.equal(typed.qbBilledHoursLine, money(stacy.qbBilledHoursLine - 800));
+  assert.equal(typed.qbBasePay, 1800);
+  const corley = fat.techs.find((person) => person.id === "corley");
+  assert.equal(corley.cashPay, 500);
+  assert.equal(corley.checkPay, 2405);
+  assert.equal(corley.qbBilledHoursLine, 300);
+  assert.equal(corley.salaryPay, 1600);
+  assert.equal(corley.nonWage, 505);
+  const kept = mergeSettings({ technicians: settings.technicians.map((tech) => ({ ...tech, defaultCashPay: undefined, cashNeededThreshold: undefined, cashMode: undefined })) });
+  assert.equal(kept.technicians.find((person) => person.id === "stacy").cashNeededThreshold, 3000);
+  assert.equal(kept.technicians.find((person) => person.id === "corley").defaultCashPay, 500);
+  assert.equal(kept.technicians.find((person) => person.id === "corley").cashMode, "addition");
+  assert.ok(weekStartsForYear(2026, 3).length >= 52);
+  assert.equal(weekStartsForYear(2026, 3)[0] <= "2026-01-01", true);
 });
 
 test("prior PTO rates are earned tiers from earlier sheet weeks", () => {

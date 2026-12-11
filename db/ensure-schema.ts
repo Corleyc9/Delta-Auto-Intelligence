@@ -393,6 +393,23 @@ const TABLE_STATEMENTS = [
     r2_key TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS payroll_request_files_request_idx ON payroll_request_files (request_id)`,
+  `CREATE TABLE IF NOT EXISTS payroll_employee_cash (
+    employee_id TEXT PRIMARY KEY,
+    default_cash_pay REAL NOT NULL DEFAULT 0,
+    cash_needed_threshold REAL,
+    cash_mode TEXT NOT NULL DEFAULT 'split',
+    updated_at TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE TABLE IF NOT EXISTS payroll_week_cash (
+    week_start TEXT NOT NULL,
+    employee_id TEXT NOT NULL,
+    cash_pay REAL,
+    check_pay REAL NOT NULL DEFAULT 0,
+    gross_pay REAL NOT NULL DEFAULT 0,
+    cash_needed INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (week_start, employee_id)
+  )`,
   // Writer schedule inbox (same definition as app/tech-board/schedule-requests.ts and drizzle/0005).
   `CREATE TABLE IF NOT EXISTS board_schedule_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -482,6 +499,16 @@ const PAYROLL_ADD_COLUMNS: Array<{ table: string; column: string; definition: st
   { table: "payroll_request_files", column: "content_type", definition: "TEXT NOT NULL DEFAULT ''" },
   { table: "payroll_request_files", column: "size", definition: "INTEGER NOT NULL DEFAULT 0" },
   { table: "payroll_request_files", column: "r2_key", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_employee_cash", column: "default_cash_pay", definition: "REAL NOT NULL DEFAULT 0" },
+  { table: "payroll_employee_cash", column: "cash_needed_threshold", definition: "REAL" },
+  { table: "payroll_employee_cash", column: "cash_mode", definition: "TEXT NOT NULL DEFAULT 'split'" },
+  { table: "payroll_employee_cash", column: "updated_at", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_week_cash", column: "employee_id", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_week_cash", column: "cash_pay", definition: "REAL" },
+  { table: "payroll_week_cash", column: "check_pay", definition: "REAL NOT NULL DEFAULT 0" },
+  { table: "payroll_week_cash", column: "gross_pay", definition: "REAL NOT NULL DEFAULT 0" },
+  { table: "payroll_week_cash", column: "cash_needed", definition: "INTEGER NOT NULL DEFAULT 0" },
+  { table: "payroll_week_cash", column: "updated_at", definition: "TEXT NOT NULL DEFAULT ''" },
 ];
 
 const schemaJobs = new WeakMap<object, Promise<void>>();

@@ -1,5 +1,5 @@
 import { guardUi } from "@/app/payroll/guard";
-import { readSettings, writeSettings, mergeSettings } from "@/app/payroll/store";
+import { readSettings, writeEmployeeCash, writeSettings, mergeSettings } from "@/app/payroll/store";
 import type { PayrollSettings } from "@/app/payroll/types";
 
 export async function GET() {
@@ -15,5 +15,6 @@ export async function PUT(request: Request) {
   if (!body.settings) return Response.json({ error: "settings required" }, { status: 400 });
   const settings = mergeSettings(body.settings);
   const updatedAt = await writeSettings(guard.db, settings, guard.actor);
+  await writeEmployeeCash(guard.db, settings);
   return Response.json({ ok: true, updatedAt, settings });
 }

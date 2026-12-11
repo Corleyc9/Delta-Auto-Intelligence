@@ -34,6 +34,9 @@ export function defaultSettings(): PayrollSettings {
         fixedReimbursement: 0,
         qbName: "",
         guaranteedBase: true,
+        defaultCashPay: 0,
+        cashNeededThreshold: 3000,
+        cashMode: "split",
       },
       {
         id: "andrew",
@@ -59,6 +62,9 @@ export function defaultSettings(): PayrollSettings {
         fixedReimbursement: 0,
         qbName: "",
         guaranteedBase: true,
+        defaultCashPay: 0,
+        cashNeededThreshold: 3000,
+        cashMode: "split",
       },
       {
         id: "cook",
@@ -83,6 +89,9 @@ export function defaultSettings(): PayrollSettings {
         fixedReimbursement: 0,
         qbName: "",
         guaranteedBase: false,
+        defaultCashPay: 0,
+        cashNeededThreshold: null,
+        cashMode: "split",
       },
       {
         id: "beau",
@@ -108,6 +117,9 @@ export function defaultSettings(): PayrollSettings {
         fixedReimbursement: 0,
         qbName: "",
         guaranteedBase: false,
+        defaultCashPay: 0,
+        cashNeededThreshold: null,
+        cashMode: "split",
       },
       {
         id: "mario",
@@ -133,6 +145,9 @@ export function defaultSettings(): PayrollSettings {
         fixedReimbursement: 0,
         qbName: "",
         guaranteedBase: false,
+        defaultCashPay: 0,
+        cashNeededThreshold: null,
+        cashMode: "split",
       },
       {
         id: "corley",
@@ -158,6 +173,9 @@ export function defaultSettings(): PayrollSettings {
         fixedReimbursement: 505,
         qbName: "Christopher Corley #2",
         guaranteedBase: false,
+        defaultCashPay: 500,
+        cashNeededThreshold: null,
+        cashMode: "addition",
       },
     ],
     writers: {

@@ -2,6 +2,9 @@
 
 export type Tier = { hours: number; rate: number };
 
+/** split: cash comes out of the check. addition: cash sits on top of an unchanged QuickBooks check. */
+export type CashMode = "split" | "addition";
+
 export type TechPlan = {
   id: string;
   name: string;
@@ -39,6 +42,11 @@ export type TechPlan = {
    * bonus = production − base, which can be negative.
    */
   guaranteedBase: boolean;
+  /** Standing cash each week when the week does not type a different amount. Devin Corley is 500. Techs are 0. */
+  defaultCashPay: number;
+  /** Gross pay above this flags Cash Needed. Null means no flag. Stacy and Andrew Nelson are 3000. */
+  cashNeededThreshold: number | null;
+  cashMode: CashMode;
 };
 
 export type WriterPlan = {
@@ -172,6 +180,8 @@ export type WeekState = {
     rateOverride: number | null;
   };
   adjustments: Adjustment[];
+  /** Typed cash for the week. A missing id uses defaultCashPay. Split mode does not fill the overflow by itself. */
+  cashPay: Record<string, number>;
 };
 
 export type TowEntry = {
@@ -209,7 +219,8 @@ export type PayrollCheck = {
     | "invoice_detail"
     | "profit_fallback"
     | "qb_base"
-    | "qb_line";
+    | "qb_line"
+    | "cash_needed";
   severity: "warning" | "error";
   message: string;
   employee?: string;
@@ -229,4 +240,5 @@ export const emptyWeekState = (): WeekState => ({
   writerBases: {},
   manager: { profitSales: null, partsOther: null, sublet: null, rateOverride: null },
   adjustments: [],
+  cashPay: {},
 });
