@@ -25,7 +25,7 @@ export async function guardUi(name = ""): Promise<{ error: Response } | { db: Sq
 }
 
 export function weekParam(url: URL, fallback: string) {
-  return url.searchParams.get("week") || url.searchParams.get("weekStart") || fallback;
+  return url.searchParams.get("week") || url.searchParams.get("weekStart") || url.searchParams.get("week_start") || fallback;
 }
 
 /** Vinext turns an uncaught route error into an empty 500. Bot callers need JSON. */

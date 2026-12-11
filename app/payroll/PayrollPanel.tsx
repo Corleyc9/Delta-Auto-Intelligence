@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { centralCalendarDay } from "../lib/calendar";
 import { defaultSettings } from "./defaults";
-import { calculateWeek, formatClock, parseClock, payWeekContaining, sheetMissingChecks, weekCsv, type TowCall } from "./engine";
+import { addDays, calculateWeek, formatClock, parseClock, payWeekContaining, sheetMissingChecks, weekCsv, weekStartsForYear, type TowCall } from "./engine";
 import { PIN_STATUS_TIMEOUT_MS, payrollSessionRequest, pinSaveError, pinScreenForStatus, pinStatusTimeout } from "./pin";
 import { reconcileTows } from "./reconcile";
 import { overpaymentReport, towBacktest } from "./report";
@@ -34,7 +34,7 @@ const DAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "
 
 export default function PayrollPanel(_props: { weekly?: unknown; lastWeek?: unknown; weeklyWriters?: unknown; lastWeekWriters?: unknown }) {
   void _props;
-  const [tab, setTab] = useState<"week" | "inbox" | "report" | "settings">("week");
+  const [tab, setTab] = useState<"week" | "cash" | "inbox" | "report" | "settings">("week");
   const [weekDate, setWeekDate] = useState(centralCalendarDay());
   const [settings, setSettings] = useState<PayrollSettings>(defaultSettings());
   const [week, setWeek] = useState<WeekState>(emptyWeekState());
@@ -172,13 +172,14 @@ export default function PayrollPanel(_props: { weekly?: unknown; lastWeek?: unkn
       </div>
       <div className="payroll-heading-actions">
         <div className="lead-tabs">
-          {(["week", "inbox", "report", "settings"] as const).map((item) => <button key={item} className={tab === item ? "active" : ""} onClick={() => setTab(item)}>{item === "week" ? "This week" : item === "inbox" ? "Requests" : item === "report" ? "History" : "Settings"}</button>)}
+          {([["week", "This week"], ["cash", "Cash YTD"], ["inbox", "Requests"], ["report", "History"], ["settings", "Settings"]] as const).map(([item, label]) => <button key={item} className={tab === item ? "active" : ""} onClick={() => setTab(item)}>{label}</button>)}
           <button type="button" onClick={async () => { await fetch("/api/payroll/session", { method: "DELETE" }); setBundle(null); setPinState("enter"); }}>Lock payroll</button>
         </div>
       </div>
     </div>
     {error && <div className="login-error">{error}</div>}
     {tab === "week" && payroll && <WeekView range={range} due={bundle?.due || ""} payroll={payroll} week={week} locked={locked} notes={bundle?.sources.notes || []} gross={bundle?.sources.shop?.grossProfit ?? null} savedAt={savedAt} settings={settings} onWeekDate={setWeekDate} weekDate={weekDate} onWeek={setWeek} onSave={() => saveWeek(week)} onLock={() => { const pending = payroll.drivers.flatMap((driver) => driver.calls).filter((call) => call.checks.some((check) => check.code === "invoice_detail")); if (pending.length) { setError(`Cannot lock this week. ${pending.length} Towbook calls still need invoice detail.`); return; } saveWeek({ ...week, locked: true, finalized: true, lockedAt: new Date().toISOString() }); }} onUnlock={() => saveWeek({ ...week, locked: false, finalized: false, lockedAt: null }, true)} onCsv={downloadCsv} onReload={() => fetch(`/api/payroll/week?week=${range.start}`, { cache: "no-store" }).then((response) => response.json()).then(setBundle)} />}
+    {tab === "cash" && <CashYear onOpenWeek={(start) => { setWeekDate(start); setTab("week"); }} />}
     {tab === "inbox" && <Inbox settings={settings} weekStart={range.start} />}
     {tab === "report" && <Report />}
     {tab === "settings" && <SettingsForm settings={settings} pinSource={pinSource} onChange={setSettings} onSave={() => saveSettings(settings)} />}
@@ -221,19 +222,21 @@ function WeekView(props: {
       <strong>{props.range.start} – {props.range.end}</strong>
       <span>Sheets due {props.due} ({DAY[settings.sheetDueDay]}). {props.savedAt ? `Saved ${new Date(props.savedAt).toLocaleString()}` : "Not saved yet"}</span>
     </div>
+    <WeekPicker range={props.range} weekStartDay={settings.weekStartDay} savedAt={props.savedAt} locked={props.locked} payroll={payroll} onWeekDate={props.onWeekDate} />
     <div className="payroll-heading-actions no-print" style={{ marginBottom: 12 }}>
-      <label>Week <input type="date" value={props.weekDate} onChange={(event) => props.onWeekDate(event.target.value)} /></label>
       <button type="button" onClick={props.onSave} disabled={props.locked}>Save week</button>
       <button type="button" onClick={props.onCsv}>Export CSV</button>
       <button type="button" onClick={() => window.print()}>Print / PDF</button>
       {props.locked ? <button type="button" onClick={props.onUnlock}>Unlock week</button> : <button type="button" onClick={props.onLock}>Lock week</button>}
     </div>
     {props.locked && <div className="payroll-warning">This week is locked. Unlock it before changing numbers. Cfo can still write if the call passes unlock: true.</div>}
-    <div className="payroll-total"><small>Payroll total</small><strong>{money.format(payroll.totalPay)}</strong><span>Technicians include guaranteed base. Writer line is the commission pool. Tow pay is commission plus stipends.</span></div>
+    <div className="payroll-total payroll-cash-banner"><small>Total Cash Needed</small><strong>{money.format(payroll.totalCash)}</strong><span>Check pay {money.format(payroll.totalCheck)}. Combined {money.format(payroll.combinedPay)}. Cash Needed lights up when Stacy or Andrew is over the threshold. Type the cash amount. It is not filled in for you.</span></div>
+    <div className="payroll-total"><small>Payroll total</small><strong>{money.format(payroll.combinedPay)}</strong><span>Technicians include guaranteed base. Writer line is the commission pool. Tow pay is commission plus stipends. Devin Corley weekly cash is added on top of his QuickBooks check.</span></div>
     {payroll.checks.length > 0 && <div className="payroll-warning">{payroll.checks.map((check) => <div key={`${check.code}-${check.employee}-${check.message}`}>{check.message}</div>)}</div>}
     <h3 className="payroll-section-title">Technicians</h3>
-    <div className="payroll-tech-grid">{payroll.techs.map((tech) => <article className="payroll-tech" key={tech.id}>
-      <div className="payroll-card-title"><div><strong>{tech.name}</strong><span>{tech.hoursSource === "tekmetric" ? "Tekmetric billed hours" : tech.hoursSource === "manual" ? "Manual hours" : "Hours not in Tekmetric"}</span></div><b>{money.format(tech.totalPay)}</b></div>
+    <div className="payroll-tech-grid">{payroll.techs.map((tech) => <article className={tech.cashNeeded ? "payroll-tech payroll-cash-needed" : "payroll-tech"} key={tech.id}>
+      <div className="payroll-card-title"><div><strong>{tech.name}</strong><span>{tech.hoursSource === "tekmetric" ? "Tekmetric billed hours" : tech.hoursSource === "manual" ? "Manual hours" : "Hours not in Tekmetric"}{tech.cashNeeded ? " · Cash Needed" : ""}</span></div><b>{money.format(tech.payTotal)}</b></div>
+      {tech.cashNeeded && <div className="payroll-warning">Cash Needed. Gross pay is over {money.format(tech.cashNeededThreshold || 0)}. Type how much cash they get. The check is the rest, and the QuickBooks billed-hours line drops by that amount.</div>}
       {tech.paidAboveEarned && <div className="payroll-warning">Paid above earned tier. Difference {money.format(tech.aboveEarnedDollars)}.</div>}
       <div className="payroll-metrics">
         <span><small>Hours</small><strong>{tech.billedHours.toFixed(2)}</strong></span>
@@ -245,36 +248,44 @@ function WeekView(props: {
         <span><small>Bonus</small><strong>{money.format(tech.bonus)}</strong></span>
         <span><small>QB billed hours</small><strong>{tech.qbBilledHoursLine == null ? "QB base rate not set" : money.format(tech.qbBilledHoursLine)}</strong></span>
         {tech.nonWage > 0 && <span><small>Reimbursement, not wages</small><strong>{money.format(tech.nonWage)}</strong></span>}
-        <span><small>PTO</small><strong>{tech.ptoHours}h × {money.format(tech.ptoRate)}</strong></span>
+        <span><small>Check Pay</small><strong>{money.format(tech.checkPay)}</strong></span>
+        <span><small>Cash Needed</small><strong>{tech.cashNeeded ? "Yes" : tech.cashPay > 0 ? money.format(tech.cashPay) : "—"}</strong></span>
+        <span><small>Total Pay</small><strong>{money.format(tech.payTotal)}</strong></span>
       </div>
-      <div className="payroll-input-grid">
-        <label>Manual hours<input disabled={props.locked} type="number" step="0.01" value={week.hourOverrides[tech.id] ?? ""} placeholder="Tekmetric" onChange={(event) => { const hourOverrides = { ...week.hourOverrides }; if (event.target.value === "") delete hourOverrides[tech.id]; else hourOverrides[tech.id] = Number(event.target.value); patch({ ...week, hourOverrides }); }} /></label>
-        <label>Tier override (hours)<input disabled={props.locked} type="number" value={tierNote(week, tech.id).hours} placeholder={String(tech.earnedTierHours)} onChange={(event) => setTier(patch, week, tech.id, event.target.value, tierNote(week, tech.id).note)} /></label>
-        <label>Override note<input disabled={props.locked} value={tierNote(week, tech.id).note} onChange={(event) => setTier(patch, week, tech.id, String(tierNote(week, tech.id).hours), event.target.value)} /></label>
-        <label>PTO / holiday hours<input disabled={props.locked} type="number" step="0.01" value={ptoHours(week, tech.id) || ""} onChange={(event) => setAdjustment(patch, week, tech.id, "pto", { hours: Number(event.target.value) || 0 })} /></label>
-        <label>Cash advance<input disabled={props.locked} type="number" step="0.01" value={sumKind(week, tech.id, "cash_advance") || ""} onChange={(event) => setAdjustment(patch, week, tech.id, "cash_advance", { amount: Number(event.target.value) || 0 })} /></label>
-        <label>Reimbursement<input disabled={props.locked} type="number" step="0.01" value={sumKind(week, tech.id, "reimbursement") || ""} onChange={(event) => setAdjustment(patch, week, tech.id, "reimbursement", { amount: Number(event.target.value) || 0 })} /></label>
-        <label>Extra pay<input disabled={props.locked} type="number" step="0.01" value={sumKind(week, tech.id, "bonus") || ""} onChange={(event) => setAdjustment(patch, week, tech.id, "bonus", { amount: Number(event.target.value) || 0 })} /></label>
-      </div>
+      <label className={tech.cashNeeded ? "payroll-cash-input" : "payroll-cash-input quiet"}>Cash Pay<input disabled={props.locked} type="number" step="0.01" min="0" value={week.cashPay?.[tech.id] ?? ""} placeholder={tech.cashMode === "addition" ? `Default ${settings.technicians.find((item) => item.id === tech.id)?.defaultCashPay ?? 0}` : "Type the cash amount"} onChange={(event) => { const cashPay = { ...(week.cashPay || {}) }; if (event.target.value === "") delete cashPay[tech.id]; else cashPay[tech.id] = Number(event.target.value); patch({ ...week, cashPay }); }} /></label>
+      <details className="payroll-overrides">
+        <summary>Adjust / Overrides</summary>
+        <div className="payroll-input-grid">
+          <label>Manual hours<input disabled={props.locked} type="number" step="0.01" value={week.hourOverrides[tech.id] ?? ""} placeholder="Tekmetric" onChange={(event) => { const hourOverrides = { ...week.hourOverrides }; if (event.target.value === "") delete hourOverrides[tech.id]; else hourOverrides[tech.id] = Number(event.target.value); patch({ ...week, hourOverrides }); }} /></label>
+          <label>Tier override (hours)<input disabled={props.locked} type="number" value={tierNote(week, tech.id).hours} placeholder={String(tech.earnedTierHours)} onChange={(event) => setTier(patch, week, tech.id, event.target.value, tierNote(week, tech.id).note)} /></label>
+          <label>Override note<input disabled={props.locked} value={tierNote(week, tech.id).note} onChange={(event) => setTier(patch, week, tech.id, String(tierNote(week, tech.id).hours), event.target.value)} /></label>
+          <label>PTO / holiday hours<input disabled={props.locked} type="number" step="0.01" value={ptoHours(week, tech.id) || ""} onChange={(event) => setAdjustment(patch, week, tech.id, "pto", { hours: Number(event.target.value) || 0 })} /></label>
+          <label>Cash advance<input disabled={props.locked} type="number" step="0.01" value={sumKind(week, tech.id, "cash_advance") || ""} onChange={(event) => setAdjustment(patch, week, tech.id, "cash_advance", { amount: Number(event.target.value) || 0 })} /></label>
+          <label>Reimbursement<input disabled={props.locked} type="number" step="0.01" value={sumKind(week, tech.id, "reimbursement") || ""} onChange={(event) => setAdjustment(patch, week, tech.id, "reimbursement", { amount: Number(event.target.value) || 0 })} /></label>
+          <label>Extra pay<input disabled={props.locked} type="number" step="0.01" value={sumKind(week, tech.id, "bonus") || ""} onChange={(event) => setAdjustment(patch, week, tech.id, "bonus", { amount: Number(event.target.value) || 0 })} /></label>
+        </div>
+      </details>
     </article>)}</div>
     <h3 className="payroll-section-title">Service writers</h3>
     <article className="payroll-wide-card">
       <div className="payroll-card-title"><div><strong>Posted sales × {settings.writers.commissionPercent}% − this week’s bases</strong><span>Base {money.format(payroll.writers.baseSalaries)}. Unpaid leftover {money.format(payroll.writers.undistributed)}.</span></div><b>{money.format(payroll.writers.people.reduce((sum, person) => sum + person.share, 0))}</b></div>
       <div className="payroll-result-row">{payroll.writers.people.map((person) => <span key={person.id}>{person.name} {person.tenureYears}y {person.tenureSource === "experience" ? "experience" : "from hire date"} {person.splitPercent}% {person.salesSource} sales <b>{money.format(person.sales)}</b> base <b>{money.format(person.baseSalary)}</b> share <b>{money.format(person.share)}</b></span>)}</div>
+      <details className="payroll-overrides"><summary>Adjust / Overrides</summary>
       <div className="payroll-input-grid">
         <label>Combined base this week<input disabled={props.locked} type="number" step="0.01" value={week.writerBaseSalaries ?? ""} placeholder={`Default ${settings.writers.baseSalaries}`} onChange={(event) => patch({ ...week, writerBaseSalaries: event.target.value === "" ? null : Number(event.target.value) })} /></label>
         {settings.writers.people.map((person) => <label key={person.id}>{person.name} base this week<input disabled={props.locked} type="number" step="0.01" value={week.writerBases[person.id] ?? ""} placeholder={`${person.payStyle === "hourly" ? "Hourly total" : "Salary"} default ${person.baseSalary}`} onChange={(event) => { const writerBases = { ...week.writerBases }; if (event.target.value === "") delete writerBases[person.id]; else writerBases[person.id] = Number(event.target.value); patch({ ...week, writerBases }); }} /></label>)}
         {settings.writers.people.map((person) => <label key={`${person.id}-sales`}>{person.name} sales override<input disabled={props.locked} type="number" step="0.01" value={week.writerSales[person.id] ?? ""} placeholder="Tekmetric Posted" onChange={(event) => { const writerSales = { ...week.writerSales }; if (event.target.value === "") delete writerSales[person.id]; else writerSales[person.id] = Number(event.target.value); patch({ ...week, writerSales }); }} /></label>)}
-      </div>
+      </div></details>
     </article>
     <h3 className="payroll-section-title">Service manager</h3>
     <article className="payroll-wide-card">
       <div className="payroll-card-title"><div><strong>{payroll.manager.name}</strong><span>{payroll.manager.source === "missing" ? "Waiting for the shop reader" : payroll.manager.source === "manual" ? "Manual override" : `Tekmetric ${payroll.manager.source}`}. Subtotal profit {money.format(payroll.manager.profitSales)} minus sublet {money.format(payroll.manager.sublet)}. Parts cost {money.format(payroll.manager.partsCost)}{settings.manager.subtractPartsCost ? " is subtracted" : " is not subtracted"}.</span></div><b>{money.format(payroll.manager.pay)}</b></div>
+      <details className="payroll-overrides"><summary>Adjust / Overrides</summary>
       <div className="payroll-input-grid">
         <label>Subtotal profit override<input disabled={props.locked} type="number" step="0.01" value={week.manager.profitSales ?? ""} placeholder="End of Day Subtotal" onChange={(event) => patch({ ...week, manager: { ...week.manager, profitSales: event.target.value === "" ? null : Number(event.target.value) } })} /></label>
         <label>Parts / other<input disabled={props.locked} type="number" step="0.01" value={week.manager.partsOther ?? ""} onChange={(event) => patch({ ...week, manager: { ...week.manager, partsOther: event.target.value === "" ? null : Number(event.target.value) } })} /></label>
         <label>Sublet<input disabled={props.locked} type="number" step="0.01" value={week.manager.sublet ?? ""} onChange={(event) => patch({ ...week, manager: { ...week.manager, sublet: event.target.value === "" ? null : Number(event.target.value) } })} /></label>
-      </div>
+      </div></details>
       <div className="payroll-result-row"><span>Profit <b>{money.format(payroll.manager.profit)}</b></span><span>Bracket <b>{(payroll.manager.bracketRate * 100).toFixed(2)}%</b></span></div>
     </article>
     <h3 className="payroll-section-title">Tow drivers</h3>
@@ -282,10 +293,14 @@ function WeekView(props: {
     {payroll.drivers.map((driver) => <article className="payroll-wide-card" key={driver.id}>
       <div className="payroll-card-title"><div><strong>{driver.name}</strong><span>{(driver.percent * 100).toFixed(0)}% of the commission base. No-call night default {money.format(settings.drivers.find((item) => item.id === driver.id)?.noCallNightAmount || 0)}.</span></div><b>{money.format(driver.pay)}</b></div>
       <div className="payroll-result-row">{driver.calls.map((call) => <span key={call.id}>{call.entryDate} {call.minute == null ? "" : formatClock(call.minute)} {call.externalId ? `#${call.externalId}` : ""} {call.description || call.kind} <b>{money.format(call.pay)}</b> {call.checks.some((check) => check.code === "invoice_detail") ? "provisional, needs invoice detail" : call.onCall ? call.classReason : "business hours"}</span>)}</div>
+      <details className="payroll-overrides"><summary>Adjust / Overrides</summary>
       {driver.calls.filter((call) => call.source === "towbook" && call.kind === "call").map((call) => <InvoiceFees key={`${call.id}-fees`} call={call} week={props.range.start} locked={props.locked} onSaved={props.onReload} />)}
       {!props.locked && <TowForm driverId={driver.id} week={props.range.start} onAdded={props.onReload} />}
+      </details>
     </article>)}
+    <details className="payroll-overrides"><summary>Adjust / Overrides · Towbook import</summary>
     <TowbookBox week={props.range.start} flags={reconcileTows(props.payroll.drivers.flatMap((driver) => driver.calls), settings.drivers)} onImported={props.onReload} locked={props.locked} />
+    </details>
     <div className="payroll-warning">{props.notes.map((note) => <div key={note}>{note}</div>)}</div>
   </>;
 }
@@ -454,6 +469,68 @@ function Inbox({ settings, weekStart }: { settings: PayrollSettings; weekStart: 
   </div>;
 }
 
+function WeekPicker({ range, weekStartDay, savedAt, locked, payroll, onWeekDate }: { range: { start: string; end: string }; weekStartDay: number; savedAt: string; locked: boolean; payroll: ReturnType<typeof calculateWeek>; onWeekDate: (value: string) => void }) {
+  const year = Number(range.start.slice(0, 4));
+  const [summaries, setSummaries] = useState<Array<{ weekStart: string; weekEnd: string; locked: boolean; finalized: boolean; saved: boolean; totalCash: number; totalCheck: number; combinedPay: number }>>([]);
+  useEffect(() => {
+    let cancel = false;
+    fetch(`/api/payroll/cash?year=${year}`, { cache: "no-store" }).then((response) => response.json()).then((data) => { if (!cancel) setSummaries(data.weeks || []); }).catch(() => { if (!cancel) setSummaries([]); });
+    return () => { cancel = true; };
+  }, [year, savedAt]);
+  const options = [...new Set([...weekStartsForYear(year, weekStartDay), ...summaries.map((item) => item.weekStart)])].sort();
+  const visible = options.filter((start) => start <= range.start);
+  function row(start: string) {
+    if (start === range.start) return { weekStart: start, weekEnd: range.end, locked, saved: Boolean(savedAt), totalCash: payroll.totalCash, totalCheck: payroll.totalCheck, combinedPay: payroll.combinedPay };
+    return summaries.find((item) => item.weekStart === start);
+  }
+  return <div className="payroll-week-picker no-print">
+    <div className="payroll-heading-actions">
+      <button type="button" onClick={() => onWeekDate(addDays(range.start, -7))}>Previous week</button>
+      <label>Week<select value={range.start} onChange={(event) => onWeekDate(event.target.value)}>{options.map((start) => <option key={start} value={start}>{start}</option>)}</select></label>
+      <button type="button" onClick={() => onWeekDate(addDays(range.start, 7))}>Next week</button>
+    </div>
+    <h3 className="payroll-section-title">Past weeks</h3>
+    <div className="payroll-week-table">
+      <div className="payroll-week-head"><span>Week</span><span>Status</span><span>Check pay</span><span>Cash pay</span><span>Combined</span></div>
+      {visible.slice(-12).map((start) => {
+        const item = row(start);
+        const status = !item || item.saved === false ? "Not saved" : item.locked ? "Locked" : "Open";
+        return <button type="button" key={start} className={start === range.start ? "active" : ""} onClick={() => onWeekDate(start)}>
+          <span>{item ? `${item.weekStart} – ${item.weekEnd}` : start}</span>
+          <span>{status}</span>
+          <span>{item ? money.format(item.totalCheck) : "—"}</span>
+          <span>{item ? money.format(item.totalCash) : "—"}</span>
+          <span>{item ? money.format(item.combinedPay) : "—"}</span>
+        </button>;
+      })}
+    </div>
+  </div>;
+}
+
+function CashYear({ onOpenWeek }: { onOpenWeek: (weekStart: string) => void }) {
+  const [year, setYear] = useState(new Date().getFullYear());
+  const [report, setReport] = useState<{ weeks: Array<{ weekStart: string; weekEnd: string; totalCash: number; totalCheck: number; combinedPay: number; locked: boolean }>; ytd: Array<{ id: string; name: string; cashPay: number }> }>({ weeks: [], ytd: [] });
+  useEffect(() => {
+    let cancel = false;
+    fetch(`/api/payroll/cash?year=${year}`, { cache: "no-store" }).then((response) => response.json()).then((data) => { if (!cancel) setReport({ weeks: data.weeks || [], ytd: data.ytd || [] }); }).catch(() => { if (!cancel) setReport({ weeks: [], ytd: [] }); });
+    return () => { cancel = true; };
+  }, [year]);
+  return <div>
+    <div className="payroll-heading-actions no-print">
+      <label>Year<input type="number" value={year} onChange={(event) => setYear(Number(event.target.value) || year)} /></label>
+      <a href={`/api/payroll/cash?year=${year}&format=csv`}>Download CSV</a>
+    </div>
+    <h3 className="payroll-section-title">YTD cash paid</h3>
+    <p>Cash across saved weeks in {year}. The $500 default is included on each saved week unless that week types a different amount. Stacy and Andrew stay at $0 until a cash amount is entered.</p>
+    {report.ytd.map((person) => <article className="payroll-wide-card" key={person.id}><div className="payroll-card-title"><strong>{person.name}</strong><b>{money.format(person.cashPay)}</b></div></article>)}
+    <h3 className="payroll-section-title">Weeks</h3>
+    {report.weeks.map((week) => <button type="button" className="payroll-wide-card payroll-week-open" key={week.weekStart} onClick={() => onOpenWeek(week.weekStart)}>
+      <div className="payroll-card-title"><div><strong>{week.weekStart} – {week.weekEnd}</strong><span>{week.locked ? "Locked" : "Open"}</span></div><b>{money.format(week.combinedPay)}</b></div>
+      <div className="payroll-result-row"><span>Check <b>{money.format(week.totalCheck)}</b></span><span>Cash <b>{money.format(week.totalCash)}</b></span></div>
+    </button>)}
+  </div>;
+}
+
 function Report() {
   const over = overpaymentReport(history.techs);
   const backtest = towBacktest(history.tows);
@@ -527,6 +604,9 @@ function SettingsForm({ settings, pinSource, onChange, onSave }: { settings: Pay
           {tech.payStyle === "fixed_weekly" && <label>Billed-hours line<input type="number" step="0.01" value={tech.fixedBilledLine} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, fixedBilledLine: Number(event.target.value) } : item) })} /></label>}
           {tech.payStyle === "fixed_weekly" && <label>Reimbursement<input type="number" step="0.01" value={tech.fixedReimbursement} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, fixedReimbursement: Number(event.target.value) } : item) })} /></label>}
           <label>QuickBooks name<input value={tech.qbName} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, qbName: event.target.value } : item) })} /></label>
+          <label>Default cash pay<input type="number" step="0.01" value={tech.defaultCashPay} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, defaultCashPay: Number(event.target.value) || 0 } : item) })} /></label>
+          <label>Cash Needed above<input type="number" step="0.01" value={tech.cashNeededThreshold ?? ""} placeholder="No flag" onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, cashNeededThreshold: event.target.value === "" ? null : Number(event.target.value) } : item) })} /></label>
+          <label>Cash<select value={tech.cashMode} onChange={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, cashMode: event.target.value === "addition" ? "addition" : "split" } : item) })}><option value="split">Split out of total pay</option><option value="addition">Cash is in addition to QB check</option></select></label>
         </div>
         <label>Ladder, one rung per line as hours=rate<textarea key={tech.tiers.map((tier) => `${tier.hours}:${tier.rate}`).join("|")} rows={4} defaultValue={tech.tiers.map((tier) => `${tier.hours}=${tier.rate}`).join("\n")} onBlur={(event) => patch({ technicians: settings.technicians.map((item) => item.id === tech.id ? { ...item, tiers: event.target.value.split("\n").map((line) => { const [hours, rate] = line.split("="); return { hours: Number(hours), rate: Number(rate) }; }).filter((tier) => Number.isFinite(tier.hours) && Number.isFinite(tier.rate)) } : item) })} /></label>
       </div>)}

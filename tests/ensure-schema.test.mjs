@@ -132,6 +132,8 @@ test("ensureSchema adds payroll columns missing from an older table", async () =
     CREATE TABLE payroll_tow_entries (id TEXT PRIMARY KEY);
     CREATE TABLE payroll_requests (id TEXT PRIMARY KEY);
     CREATE TABLE payroll_request_files (id TEXT PRIMARY KEY);
+    CREATE TABLE payroll_employee_cash (employee_id TEXT PRIMARY KEY);
+    CREATE TABLE payroll_week_cash (week_start TEXT PRIMARY KEY);
   `);
   await ensureSchema(d1);
   const expected = {
@@ -144,6 +146,8 @@ test("ensureSchema adds payroll columns missing from an older table", async () =
     payroll_tow_entries: ["id", "week_start", "driver_id", "batch_id", "entry_json", "updated_at"],
     payroll_requests: ["id", "submitter", "created_at", "updated_at", "type", "driver_id", "employee_id", "week_start", "text", "status", "resolution_note", "links_json", "notification_status", "notification_error", "notification_attempts"],
     payroll_request_files: ["id", "request_id", "filename", "content_type", "size", "r2_key"],
+    payroll_employee_cash: ["employee_id", "default_cash_pay", "cash_needed_threshold", "cash_mode", "updated_at"],
+    payroll_week_cash: ["week_start", "employee_id", "cash_pay", "check_pay", "gross_pay", "cash_needed", "updated_at"],
   };
   for (const [table, columns] of Object.entries(expected)) {
     const present = columnNames(sqlite, table);

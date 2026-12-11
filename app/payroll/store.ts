@@ -117,6 +117,9 @@ export function mergeSettings(stored: Partial<PayrollSettings> | null | undefine
         fixedBilledLine: tech.fixedBilledLine ?? fallback?.fixedBilledLine ?? 0,
         fixedReimbursement: tech.fixedReimbursement ?? fallback?.fixedReimbursement ?? 0,
         qbName: tech.qbName || (adoptPackage ? fallback.qbName : "") || fallback?.qbName || "",
+        defaultCashPay: tech.defaultCashPay ?? fallback?.defaultCashPay ?? (tech.id === "corley" ? 500 : 0),
+        cashNeededThreshold: tech.cashNeededThreshold === undefined ? (fallback?.cashNeededThreshold ?? (tech.id === "stacy" || tech.id === "andrew" ? 3000 : null)) : tech.cashNeededThreshold,
+        cashMode: tech.cashMode === "addition" || tech.cashMode === "split" ? tech.cashMode : (fallback?.cashMode ?? (tech.id === "corley" ? "addition" : "split")),
       };
     }) : base.technicians,
     drivers: stored.drivers?.length ? stored.drivers : base.drivers,
@@ -140,7 +143,33 @@ export function normalizeWeek(raw: unknown): WeekState {
     writerBases: value.writerBases ?? {},
     manager: { ...empty.manager, ...(value.manager ?? {}) },
     adjustments: value.adjustments ?? [],
+    cashPay: value.cashPay ?? {},
   };
+}
+
+export async function listWeekInputs(db: Sql): Promise<string[]> {
+  const rows = await db.prepare(`SELECT week_start FROM payroll_week_inputs ORDER BY week_start`).bind().all<{ week_start: string }>();
+  return (rows.results ?? []).map((row) => String(row.week_start));
+}
+
+export async function writeEmployeeCash(db: Sql, settings: PayrollSettings) {
+  const updatedAt = new Date().toISOString();
+  for (const tech of settings.technicians) {
+    await db.prepare(
+      `INSERT INTO payroll_employee_cash (employee_id, default_cash_pay, cash_needed_threshold, cash_mode, updated_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(employee_id) DO UPDATE SET default_cash_pay = excluded.default_cash_pay, cash_needed_threshold = excluded.cash_needed_threshold, cash_mode = excluded.cash_mode, updated_at = excluded.updated_at`,
+    ).bind(tech.id, tech.defaultCashPay || 0, tech.cashNeededThreshold, tech.cashMode || "split", updatedAt).run();
+  }
+}
+
+export async function writeWeekCash(db: Sql, weekStart: string, lines: Array<{ id: string; cashPay: number; checkPay: number; totalPay: number; cashNeeded: boolean }>) {
+  const updatedAt = new Date().toISOString();
+  for (const line of lines) {
+    await db.prepare(
+      `INSERT INTO payroll_week_cash (week_start, employee_id, cash_pay, check_pay, gross_pay, cash_needed, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(week_start, employee_id) DO UPDATE SET cash_pay = excluded.cash_pay, check_pay = excluded.check_pay, gross_pay = excluded.gross_pay, cash_needed = excluded.cash_needed, updated_at = excluded.updated_at`,
+    ).bind(weekStart, line.id, line.cashPay, line.checkPay, line.totalPay, line.cashNeeded ? 1 : 0, updatedAt).run();
+  }
 }
 
 export async function readSettings(db: Sql): Promise<PayrollSettings> {

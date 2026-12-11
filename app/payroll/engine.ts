@@ -1,3 +1,4 @@
+import { settleCash } from "./cash.ts";
 import type {
   Adjustment,
   BusinessHours,
@@ -53,6 +54,19 @@ export function addDays(date: string, days: number): string {
   const cursor = new Date(`${date}T12:00:00Z`);
   cursor.setUTCDate(cursor.getUTCDate() + days);
   return cursor.toISOString().slice(0, 10);
+}
+
+/** Wednesday-start weeks (or the configured start) that touch this calendar year. */
+export function weekStartsForYear(year: number, weekStartDay = 3): string[] {
+  const first = payWeekContaining(`${year}-01-01`, weekStartDay).start;
+  const last = payWeekContaining(`${year}-12-31`, weekStartDay).start;
+  const starts: string[] = [];
+  let cursor = first;
+  while (cursor <= last && starts.length < 60) {
+    starts.push(cursor);
+    cursor = addDays(cursor, 7);
+  }
+  return starts;
 }
 
 /** First sheet-due weekday on or after the pay week starts. */
@@ -399,6 +413,13 @@ export type TechPayLine = {
   extraPay: number;
   net: number;
   totalPay: number;
+  /** Check plus cash when cash is on top of the QuickBooks check. Otherwise the gross paycheck. */
+  payTotal: number;
+  cashPay: number;
+  checkPay: number;
+  cashNeeded: boolean;
+  cashMode: TechPlan["cashMode"];
+  cashNeededThreshold: number | null;
   /** Tier total minus the QuickBooks base. Null when the hourly rate has not been set. */
   qbBaseStyle: "hourly" | "weekly";
   baseHourlyRate: number;
@@ -432,6 +453,12 @@ export type WeekPayroll = {
   drivers: Array<{ id: string; name: string; percent: number; calls: TowCallPay[]; pay: number; checks: PayrollCheck[] }>;
   checks: PayrollCheck[];
   totalPay: number;
+  /** Cash handed out this week, including a standing amount such as Devin's $500. */
+  totalCash: number;
+  /** Pay that stays on a check after split cash is taken out. */
+  totalCheck: number;
+  /** Check pay plus cash pay. Addition-mode cash is on top of the wage total. */
+  combinedPay: number;
 };
 
 export function calculateWeek(input: {
@@ -529,6 +556,21 @@ export function calculateWeek(input: {
     if (totalPay < 0) {
       lineChecks.push({ code: "negative_pay", severity: "error", employee: plan.name, message: `${plan.name} pay is negative (${totalPay}).` });
     }
+    const typedCash = week.cashPay && Object.prototype.hasOwnProperty.call(week.cashPay, plan.id) ? week.cashPay[plan.id] : null;
+    const settled = settleCash({
+      grossPay: totalPay,
+      mode: plan.cashMode,
+      defaultCashPay: plan.defaultCashPay,
+      threshold: plan.cashNeededThreshold,
+      override: typedCash,
+      qbBasePay,
+      qbBilledHoursLine,
+    });
+    qbBasePay = settled.qbBasePay;
+    qbBilledHoursLine = settled.qbBilledHoursLine;
+    if (settled.cashNeeded && settled.cashPay <= 0) {
+      lineChecks.push({ code: "cash_needed", severity: "warning", employee: plan.name, message: `${plan.name} gross pay is over $${settled.threshold?.toLocaleString("en-US")}. Cash Needed. Type the cash amount. The check is what remains.` });
+    }
     checks.push(...lineChecks);
     return {
       id: plan.id, name: plan.name, billedHours, hoursSource, baseHours,
@@ -538,7 +580,8 @@ export function calculateWeek(input: {
       guaranteedBase: plan.guaranteedBase, bonus, ptoHours: pieces.ptoHours,
       ptoRate: rateForPto, ptoWeeks: pto.used, ptoComplete: pto.complete, ptoPay,
       cashAdvance: pieces.cashAdvance, reimbursement: pieces.reimbursement, extraPay: pieces.extraPay,
-      net, totalPay, qbBaseStyle, baseHourlyRate: hourlyRate, salaryPay, nonWage, qbBasePay, qbBilledHoursLine, checks: lineChecks,
+      net, totalPay, payTotal: settled.payTotal, cashPay: settled.cashPay, checkPay: settled.checkPay, cashNeeded: settled.cashNeeded, cashMode: settled.cashMode, cashNeededThreshold: settled.threshold,
+      qbBaseStyle, baseHourlyRate: hourlyRate, salaryPay, nonWage, qbBasePay, qbBilledHoursLine, checks: lineChecks,
     };
   });
 
@@ -615,6 +658,11 @@ export function calculateWeek(input: {
     + managerPay
     + drivers.reduce((sum, driver) => sum + driver.pay, 0),
   );
+  const totalCash = money(techs.reduce((sum, tech) => sum + tech.cashPay, 0));
+  const splitCash = money(techs.filter((tech) => tech.cashMode === "split").reduce((sum, tech) => sum + tech.cashPay, 0));
+  const additionCash = money(techs.filter((tech) => tech.cashMode === "addition").reduce((sum, tech) => sum + tech.cashPay, 0));
+  const totalCheck = money(totalPay - splitCash);
+  const combinedPay = money(totalPay + additionCash);
   return {
     techs,
     writers: { sales: writerSalesTotal, commission, baseSalaries, pool, undistributed, people, checks: writerChecks },
@@ -622,6 +670,9 @@ export function calculateWeek(input: {
     drivers,
     checks,
     totalPay,
+    totalCash,
+    totalCheck,
+    combinedPay,
   };
 }
 

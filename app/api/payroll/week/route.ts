@@ -2,7 +2,7 @@ import { centralCalendarDay } from "@/app/lib/calendar";
 import { needsInvoiceDetail, payWeekContaining, writeAllowed } from "@/app/payroll/engine";
 import { guardUi, weekParam } from "@/app/payroll/guard";
 import { payrollFor } from "@/app/payroll/service";
-import { normalizeWeek, readSettings, readTows, readWeek, writeWeek } from "@/app/payroll/store";
+import { normalizeWeek, readSettings, readTows, readWeek, writeWeek, writeWeekCash } from "@/app/payroll/store";
 
 export async function GET(request: Request) {
   const guard = await guardUi();
@@ -35,5 +35,7 @@ export async function PUT(request: Request) {
   }
   if (current.locked && !body.unlock) week.locked = true;
   const updatedAt = await writeWeek(guard.db, weekStart, week, guard.actor, week.locked ? "lock_week" : "save_week");
-  return Response.json({ ok: true, updatedAt, ...(await payrollFor(guard.db, weekStart, settings)) });
+  const saved = await payrollFor(guard.db, weekStart, settings);
+  await writeWeekCash(guard.db, weekStart, saved.payroll.techs);
+  return Response.json({ ok: true, updatedAt, ...saved });
 }
