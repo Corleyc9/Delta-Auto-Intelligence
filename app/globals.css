@@ -771,6 +771,12 @@ button { color: inherit; }
   .finding > span { justify-self: start; }
   .lot-ro-assign { flex-direction: column; }
   .lot-ro-assign button { width: 100%; }
+  .lot-file-button, .lot-walk-toolbar button { width: 100%; }
+  .lot-photo-heading { align-items: stretch; flex-direction: column; }
+  .lot-photo-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .lot-photo-lightbox figcaption { align-items: stretch; flex-direction: column; }
+  .lot-photo-lightbox figcaption div { width: 100%; }
+  .lot-photo-lightbox button, .lot-photo-lightbox a { min-height: 44px; display: inline-flex; align-items: center; }
   .schedule-history-actions, .schedule-record-meta { align-items: stretch; flex-direction: column; }
   .schedule-history-actions select, .schedule-history-actions button { width: 100%; }
   .schedule-record-grid { grid-template-columns: 1fr; }
@@ -1019,6 +1025,36 @@ body {
 .lot-upload-progress.failed { border-color: rgba(239,37,45,.5); }
 .lot-upload-progress.failed .lot-upload-track span { background: #ef252d; }
 .lot-upload-progress.failed .lot-upload-progress-head span { color: #ff8e93; }
+.lead-toolbar.lot-walk-toolbar { justify-content: flex-start; flex-wrap: wrap; align-items: center; }
+.lot-walk-toolbar button, .lot-file-button { min-height: 44px; padding: 0 16px; border: 1px solid #4a5158; border-radius: 9px; background: #171b20; color: #f5f7f9; font-weight: 800; cursor: pointer; }
+.lot-file-button { position: relative; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; }
+.lot-file-button.primary { background: var(--accent); border-color: transparent; color: #fff; }
+.lot-file-button input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+.lot-file-button:has(input:disabled), .lot-walk-toolbar button:disabled { opacity: .55; cursor: wait; }
+.lot-walk-hint { margin: -4px 0 14px; color: var(--dim); font-size: 12px; }
+.lot-photo-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.lot-photo-strip button { width: 56px; height: 56px; padding: 0; border: 0; border-radius: 6px; background: #1c2329; cursor: pointer; }
+.lot-photo-strip img { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; display: block; }
+.lot-photo-more { color: #d7dce0; font-size: 12px; font-weight: 800; }
+.lot-photo-section { margin-bottom: 18px; }
+.lot-photo-heading { display: flex; justify-content: space-between; gap: 16px; align-items: flex-end; margin-bottom: 12px; }
+.lot-photo-heading h3 { margin: 0; font-size: 16px; }
+.lot-photo-heading p { margin: 4px 0 0; color: var(--dim); font-size: 12px; }
+.lot-photo-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.lot-photo-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px; }
+.lot-photo-card { display: grid; gap: 6px; }
+.lot-photo-open { padding: 0; border: 0; background: transparent; cursor: pointer; }
+.lot-photo-card img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: #1c2329; display: block; }
+.lot-photo-card input { min-height: 40px; width: 100%; border: 1px solid #343b42; border-radius: 7px; background: #14181c; color: #d7dce0; padding: 0 8px; outline: 0; }
+.lot-photo-card input:focus { border-color: var(--accent); }
+.lot-photo-remove, .lot-photo-lightbox button { min-height: 40px; border: 1px solid #5a3033; border-radius: 7px; background: transparent; color: #ff8e93; cursor: pointer; }
+.lot-photo-lightbox { z-index: 80; }
+.lot-photo-lightbox figure { margin: 0; width: min(960px, 100%); display: grid; gap: 12px; }
+.lot-photo-lightbox img { width: 100%; max-height: calc(100dvh - 140px); object-fit: contain; background: #000; border-radius: 8px; }
+.lot-photo-lightbox figcaption { display: flex; gap: 12px; align-items: center; justify-content: space-between; color: #f5f7f9; }
+.lot-photo-lightbox figcaption span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lot-photo-lightbox figcaption div { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.lot-photo-lightbox a { color: #9fc4ea; font-weight: 800; }
 .lot-result-entry { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
 .lot-result-entry summary { cursor: pointer; color: var(--dim); font-size: 12px; }
 .lot-result-entry textarea { width: 100%; min-height: 130px; margin: 10px 0; padding: 10px; border: 1px solid var(--line); border-radius: 7px; background: #0b0f12; color: var(--white); font: 11px/1.4 monospace; resize: vertical; }

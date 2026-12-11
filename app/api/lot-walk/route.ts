@@ -1,5 +1,6 @@
 import { requireApiUser } from "@/app/chatgpt-auth";
 import { ensureSchema } from "@/db/ensure-schema";
+import { listLotWalkPhotos, toLotWalkAudit } from "@/app/lib/lot-walk-photos";
 import { runtimeEnv } from "@/app/lib/runtime";
 import { r2Bucket } from "@/app/lib/r2";
 
@@ -23,19 +24,9 @@ export async function GET() {
     LIMIT 50
   `).all<Record<string, unknown>>();
 
-  const audits = rows.results.map((row) => {
-    const parsed = row.result_json ? JSON.parse(String(row.result_json)) : null;
-    return {
-      id: row.id,
-      status: row.status,
-      videoFilename: row.video_filename,
-      videoSize: row.video_size,
-      summary: parsed?.summary ?? null,
-      errorDetail: row.error_detail,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    };
-  });
+  const results = (rows.results ?? []) as Record<string, unknown>[];
+  const photos = await listLotWalkPhotos(env.DB, results.map((row) => Number(row.id)));
+  const audits = results.map((row) => toLotWalkAudit(row, photos.get(Number(row.id)) ?? []));
   return Response.json({ audits });
 }
 

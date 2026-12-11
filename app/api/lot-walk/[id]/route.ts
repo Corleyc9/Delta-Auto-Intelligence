@@ -1,5 +1,6 @@
 import { requireApiUser } from "@/app/chatgpt-auth";
 import { ensureSchema } from "@/db/ensure-schema";
+import { listLotWalkPhotos, parseLotWalkResult } from "@/app/lib/lot-walk-photos";
 import { runtimeEnv } from "@/app/lib/runtime";
 
 export async function GET(
@@ -18,15 +19,18 @@ export async function GET(
   `).bind(id).first<Record<string, unknown>>();
 
   if (!row) return Response.json({ error: "Not found" }, { status: 404 });
+  const photos = (await listLotWalkPhotos(env.DB, [Number(row.id)])).get(Number(row.id)) ?? [];
 
   return Response.json({
     id: row.id,
     status: row.status,
     videoFilename: row.video_filename,
     videoSize: row.video_size,
-    result: row.result_json ? JSON.parse(String(row.result_json)) : null,
+    result: parseLotWalkResult(row.result_json),
     errorDetail: row.error_detail,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    photos,
+    photoCount: photos.length,
   });
 }

@@ -205,6 +205,17 @@ const TABLE_STATEMENTS = [
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS lot_walk_photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    audit_id INTEGER NOT NULL,
+    file_key TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    content_type TEXT NOT NULL DEFAULT 'image/jpeg',
+    size INTEGER NOT NULL DEFAULT 0,
+    caption TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS lot_walk_photos_audit_idx ON lot_walk_photos (audit_id, id)`,
   `CREATE TABLE IF NOT EXISTS tekmetric_customer_history (
     customer_key TEXT PRIMARY KEY, customer_name TEXT NOT NULL,
     customer_url TEXT NOT NULL, vehicles_json TEXT NOT NULL DEFAULT '[]',
