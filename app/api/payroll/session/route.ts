@@ -67,10 +67,14 @@ export async function POST(request: Request) {
     const pin = configuredPin(body.pin);
     const confirm = configuredPin(body.confirm);
     if (!pin || pin !== confirm || String(body.pin) !== String(body.confirm)) return Response.json({ error: "Enter the same 4 to 8 digit PIN twice." }, { status: 400 });
-    const hashed = await hashPin(pin);
-    await writeStoredPin(db, hashed.salt, hashed.hash, hashed.iterations);
-    await audit(db, uiActor(), "payroll_pin_created", "", "", {});
-    return Response.json({ ok: true }, { headers: { "Set-Cookie": await payrollSessionCookieFor(hashed.hash) } });
+    try {
+      const hashed = await hashPin(pin);
+      await writeStoredPin(db, hashed.salt, hashed.hash, hashed.iterations);
+      await audit(db, uiActor(), "payroll_pin_created", "", "", {}).catch(() => undefined);
+      return Response.json({ ok: true }, { headers: { ...noStore, "Set-Cookie": await payrollSessionCookieFor(hashed.hash) } });
+    } catch (error) {
+      return Response.json({ error: pinFailureText(error) }, { status: 500, headers: noStore });
+    }
   }
 
   if (action === "change") {
@@ -89,10 +93,14 @@ export async function POST(request: Request) {
     const pin = configuredPin(body.pin);
     const confirm = configuredPin(body.confirm);
     if (!pin || pin !== confirm || String(body.pin) !== String(body.confirm)) return Response.json({ error: "Enter the same 4 to 8 digit PIN twice." }, { status: 400 });
-    const hashed = await hashPin(pin);
-    await writeStoredPin(db, hashed.salt, hashed.hash, hashed.iterations);
-    await audit(db, uiActor(), "payroll_pin_changed", "", "", {});
-    return Response.json({ ok: true }, { headers: { "Set-Cookie": await payrollSessionCookieFor(hashed.hash) } });
+    try {
+      const hashed = await hashPin(pin);
+      await writeStoredPin(db, hashed.salt, hashed.hash, hashed.iterations);
+      await audit(db, uiActor(), "payroll_pin_changed", "", "", {}).catch(() => undefined);
+      return Response.json({ ok: true }, { headers: { ...noStore, "Set-Cookie": await payrollSessionCookieFor(hashed.hash) } });
+    } catch (error) {
+      return Response.json({ error: pinFailureText(error) }, { status: 500, headers: noStore });
+    }
   }
 
   if (signing.source === "none") return Response.json({ error: "Create your payroll PIN", source: "create" }, { status: 409, headers: noStore });
@@ -112,6 +120,11 @@ export async function POST(request: Request) {
   }
   await audit(db, uiActor(), "payroll_unlock", "", "", {});
   return Response.json({ ok: true }, { headers: { "Set-Cookie": await payrollCookie() } });
+}
+
+function pinFailureText(error: unknown): string {
+  const message = error instanceof Error ? error.message : "";
+  return message.trim() || "Could not save the PIN.";
 }
 
 async function payrollSessionCookieFor(key: string) {

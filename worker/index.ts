@@ -53,7 +53,10 @@ const worker = {
       const headers = new Headers(response.headers);
       headers.set("Cache-Control", "private, no-store");
       headers.set("CDN-Cache-Control", "no-store");
-      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+      const cookies = typeof response.headers.getSetCookie === "function" ? response.headers.getSetCookie() : [];
+      const next = new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+      for (const cookie of cookies) next.headers.append("set-cookie", cookie);
+      return next;
     }
     return response;
   },

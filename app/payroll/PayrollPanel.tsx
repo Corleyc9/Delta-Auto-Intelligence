@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { centralCalendarDay } from "../lib/calendar";
 import { defaultSettings } from "./defaults";
 import { calculateWeek, formatClock, parseClock, payWeekContaining, sheetMissingChecks, weekCsv, type TowCall } from "./engine";
-import { PIN_STATUS_TIMEOUT_MS, payrollSessionRequest, pinScreenForStatus, pinStatusTimeout } from "./pin";
+import { PIN_STATUS_TIMEOUT_MS, payrollSessionRequest, pinSaveError, pinScreenForStatus, pinStatusTimeout } from "./pin";
 import { reconcileTows } from "./reconcile";
 import { overpaymentReport, towBacktest } from "./report";
 import historyJson from "./sheet-history.json";
@@ -577,11 +577,18 @@ function PinGate({ state, message, firstPin, onUnlocked, onMessage, onRetry, onS
       const chosen = first || firstPin;
       if (pin.length < 4) { onMessage("Use 4 to 8 digits."); return; }
       if (!chosen) { setFirst(pin); onMessage("Enter the same PIN again."); return; }
-      const response = await fetch("/api/payroll/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "create", pin: chosen, confirm: pin }) });
-      const data = await response.json().catch(() => null);
+      let response: Response;
+      try {
+        response = await fetch("/api/payroll/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "create", pin: chosen, confirm: pin }) });
+      } catch (error) {
+        setFirst("");
+        onMessage(error instanceof Error && error.message ? error.message : "Could not save the PIN.");
+        return;
+      }
+      const raw = await response.text();
       if (response.ok) { onUnlocked(); return; }
       setFirst("");
-      onMessage(data?.error || "Could not save the PIN.");
+      onMessage(pinSaveError(response.status, raw));
       return;
     }
     const response = await fetch("/api/payroll/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }) });
