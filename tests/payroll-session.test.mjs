@@ -25,12 +25,11 @@ function memoryDb() {
     sqlite,
     prepare(sql) {
       const statement = sqlite.prepare(sql);
+      const callable = bound(statement, []);
       return {
+        ...callable,
         bind(...args) {
           return bound(statement, args);
-        },
-        run() {
-          return bound(statement, []).run();
         },
       };
     },

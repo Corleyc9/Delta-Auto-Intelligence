@@ -424,6 +424,66 @@ const ALTER_STATEMENTS = [
   `ALTER TABLE ro_verification_cycles ADD COLUMN first_seen_at TEXT`,
 ];
 
+/**
+ * Columns the payroll code reads. An older production table is left in place by
+ * CREATE TABLE IF NOT EXISTS, so each missing column is added. NOT NULL columns
+ * need a default or SQLite refuses the ALTER when rows already exist.
+ */
+const PAYROLL_ADD_COLUMNS: Array<{ table: string; column: string; definition: string }> = [
+  { table: "payroll_week_inputs", column: "inputs_json", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_week_inputs", column: "updated_at", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_shop_financials", column: "end_date", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_shop_financials", column: "source", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_shop_financials", column: "profit_sales", definition: "REAL NOT NULL DEFAULT 0" },
+  { table: "payroll_shop_financials", column: "parts_other", definition: "REAL NOT NULL DEFAULT 0" },
+  { table: "payroll_shop_financials", column: "sublet", definition: "REAL NOT NULL DEFAULT 0" },
+  { table: "payroll_shop_financials", column: "parts_cost", definition: "REAL NOT NULL DEFAULT 0" },
+  { table: "payroll_shop_financials", column: "fees_cost", definition: "REAL NOT NULL DEFAULT 0" },
+  { table: "payroll_shop_financials", column: "detail_json", definition: "TEXT NOT NULL DEFAULT '{}'" },
+  { table: "payroll_shop_financials", column: "captured_at", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_local_auth", column: "pin_salt", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_local_auth", column: "pin_hash", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_local_auth", column: "pin_iterations", definition: "INTEGER NOT NULL DEFAULT 0" },
+  { table: "payroll_local_auth", column: "bot_key_hash", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_local_auth", column: "updated_at", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_pin_guard", column: "failures", definition: "INTEGER NOT NULL DEFAULT 0" },
+  { table: "payroll_pin_guard", column: "locked_until", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_pin_guard", column: "updated_at", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_settings", column: "settings_json", definition: "TEXT NOT NULL DEFAULT '{}'" },
+  { table: "payroll_settings", column: "updated_at", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_audit", column: "at", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_audit", column: "actor", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_audit", column: "source", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_audit", column: "action", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_audit", column: "week_start", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_audit", column: "employee", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_audit", column: "detail_json", definition: "TEXT NOT NULL DEFAULT '{}'" },
+  { table: "payroll_tow_entries", column: "week_start", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_tow_entries", column: "driver_id", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_tow_entries", column: "batch_id", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_tow_entries", column: "entry_json", definition: "TEXT NOT NULL DEFAULT '{}'" },
+  { table: "payroll_tow_entries", column: "updated_at", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_requests", column: "submitter", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_requests", column: "created_at", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_requests", column: "updated_at", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_requests", column: "type", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_requests", column: "driver_id", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_requests", column: "employee_id", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_requests", column: "week_start", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_requests", column: "text", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_requests", column: "status", definition: "TEXT NOT NULL DEFAULT 'new'" },
+  { table: "payroll_requests", column: "resolution_note", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_requests", column: "links_json", definition: "TEXT NOT NULL DEFAULT '[]'" },
+  { table: "payroll_requests", column: "notification_status", definition: "TEXT NOT NULL DEFAULT 'pending'" },
+  { table: "payroll_requests", column: "notification_error", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_requests", column: "notification_attempts", definition: "INTEGER NOT NULL DEFAULT 0" },
+  { table: "payroll_request_files", column: "request_id", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_request_files", column: "filename", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_request_files", column: "content_type", definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: "payroll_request_files", column: "size", definition: "INTEGER NOT NULL DEFAULT 0" },
+  { table: "payroll_request_files", column: "r2_key", definition: "TEXT NOT NULL DEFAULT ''" },
+];
+
 const schemaJobs = new WeakMap<object, Promise<void>>();
 
 function isBenignSchemaError(error: unknown): boolean {
@@ -485,14 +545,49 @@ async function applyKnownAlters(database: D1Database): Promise<void> {
   }
 }
 
+async function tableColumns(database: D1Database, table: string): Promise<Set<string> | null> {
+  const info = await database.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
+  const rows = info.results ?? [];
+  if (rows.length === 0) return null;
+  return new Set(rows.map((row) => String(row.name)));
+}
+
+/** Fill columns that CREATE TABLE IF NOT EXISTS will not add to an existing payroll table. */
+async function addMissingPayrollColumns(database: D1Database): Promise<void> {
+  const tables = [...new Set(PAYROLL_ADD_COLUMNS.map((item) => item.table))];
+  for (const table of tables) {
+    let names: Set<string> | null;
+    try {
+      names = await tableColumns(database, table);
+    } catch (error) {
+      if (isD1QuotaError(error)) throw error;
+      if (errorText(error).toLowerCase().includes("no such table")) continue;
+      throw new Error(`Column migration failed: ${errorText(error)}`, { cause: error });
+    }
+    if (!names) continue;
+    for (const column of PAYROLL_ADD_COLUMNS.filter((item) => item.table === table)) {
+      if (names.has(column.column)) continue;
+      try {
+        await database.prepare(`ALTER TABLE ${table} ADD COLUMN ${column.column} ${column.definition}`).run();
+        names.add(column.column);
+      } catch (error) {
+        if (isD1QuotaError(error)) throw error;
+        if (isBenignSchemaError(error)) continue;
+        throw new Error(`Column migration failed: ${errorText(error)}`, { cause: error });
+      }
+    }
+  }
+}
+
 async function applySchema(database: D1Database): Promise<void> {
   const tables = TABLE_STATEMENTS.filter((sql) => !isIndexStatement(sql));
   const indexes = TABLE_STATEMENTS.filter((sql) => isIndexStatement(sql));
   // Tables, then known additive columns, then indexes. Not one D1 batch(): a
-  // failed CREATE INDEX would roll back new tables. Do not PRAGMA every table
-  // on the hot path — that burns free-tier row reads.
+  // failed CREATE INDEX would roll back new tables. Payroll column checks run
+  // once per isolate (schemaJobs), not on every request.
   await execOrRun(database, tables);
   await applyKnownAlters(database);
+  await addMissingPayrollColumns(database);
   await execOrRun(database, indexes);
 }
 
