@@ -55,9 +55,18 @@ export async function POST(request: Request) {
   const dashboard = await requireApiUser();
   if (dashboard instanceof Response) return dashboard;
   const { env } = await runtimeEnv();
-  await ensureSchema(env.DB);
+  try {
+    await ensureSchema(env.DB);
+  } catch (error) {
+    return Response.json({ error: pinFailureText(error) }, { status: 500, headers: noStore });
+  }
   const db = env.DB as Sql;
-  const body = await request.json() as { pin?: string; confirm?: string; current?: string; action?: string };
+  let body: { pin?: string; confirm?: string; current?: string; action?: string };
+  try {
+    body = await request.json() as { pin?: string; confirm?: string; current?: string; action?: string };
+  } catch {
+    return Response.json({ error: "The PIN request was not valid JSON." }, { status: 400, headers: noStore });
+  }
   const signing = await payrollSigningKey();
   const action = String(body.action || "login");
 

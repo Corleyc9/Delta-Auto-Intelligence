@@ -90,9 +90,10 @@ export async function payrollSessionValid(cookieHeader: string | null, pin: stri
 }
 
 /**
- * Workers rejects PBKDF2 above 100000 iterations with NotSupportedError
- * ("iteration counts above 100000 are not supported"). That exception is not JSON,
- * so the keypad only showed "Could not save the PIN." Stay under the cap.
+ * Workers Free allows 10ms of CPU. PBKDF2-SHA256 at 100,000 iterations takes
+ * about 20–30ms, and Cloudflare replaces that request with an HTML Error 1102
+ * page the keypad cannot read. Counts above 100,000 also throw NotSupportedError.
+ * 10,000 iterations is about 2ms. Never ask for more than the platform cap.
  */
 export const PIN_HASH_ITERATIONS = 10_000;
 export const PIN_HASH_ITERATION_CAP = 100_000;
