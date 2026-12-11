@@ -27,3 +27,9 @@ export async function guardUi(name = ""): Promise<{ error: Response } | { db: Sq
 export function weekParam(url: URL, fallback: string) {
   return url.searchParams.get("week") || url.searchParams.get("weekStart") || fallback;
 }
+
+/** Vinext turns an uncaught route error into an empty 500. Bot callers need JSON. */
+export function botFailure(error: unknown): Response {
+  const message = error instanceof Error && error.message.trim() ? error.message.trim() : "Payroll bot request failed.";
+  return Response.json({ error: message }, { status: 500, headers: { "Cache-Control": "private, no-store", "CDN-Cache-Control": "no-store" } });
+}

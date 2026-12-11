@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 let root = "";
 
@@ -21,4 +22,12 @@ export async function resolve(specifier, context, nextResolve) {
     return nextResolve(file(withExtension), context);
   }
   return nextResolve(specifier, context);
+}
+
+/** Node requires an import attribute for JSON once a custom hook is registered. */
+export async function load(url, context, nextLoad) {
+  if (url.endsWith(".json")) {
+    return { format: "module", source: `export default ${readFileSync(fileURLToPath(url), "utf8")};`, shortCircuit: true };
+  }
+  return nextLoad(url, context);
 }

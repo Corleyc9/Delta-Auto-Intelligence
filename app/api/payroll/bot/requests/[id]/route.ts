@@ -1,4 +1,4 @@
-import { guardBot } from "@/app/payroll/guard";
+import { botFailure, guardBot } from "@/app/payroll/guard";
 import { presentRequest } from "@/app/payroll/inbox";
 import { audit, readRequest, requestFiles } from "@/app/payroll/store";
 import type { RequestStatus } from "@/app/payroll/types";
@@ -6,15 +6,20 @@ import type { RequestStatus } from "@/app/payroll/types";
 const STATUSES = new Set<RequestStatus>(["new", "in_progress", "done", "needs_review"]);
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  try {
   const guard = await guardBot(request);
   if ("error" in guard) return guard.error;
   const { id } = await context.params;
   const row = await readRequest(guard.db, id);
   if (!row) return Response.json({ error: "Request not found" }, { status: 404 });
   return Response.json(presentRequest(row, await requestFiles(guard.db, id), new URL(request.url).origin));
+  } catch (error) {
+    return botFailure(error);
+  }
 }
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+  try {
   const guard = await guardBot(request);
   if ("error" in guard) return guard.error;
   const { id } = await context.params;
@@ -32,4 +37,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   await audit(guard.db, guard.actor, "request_status", row.week_start, row.employee_id || row.driver_id, { id, status, note });
   const saved = await readRequest(guard.db, id);
   return Response.json(presentRequest(saved!, await requestFiles(guard.db, id), new URL(request.url).origin));
+  } catch (error) {
+    return botFailure(error);
+  }
 }
