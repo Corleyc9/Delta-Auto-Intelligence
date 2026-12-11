@@ -119,6 +119,43 @@ test("ensureSchema adds Tekmetric label columns on an existing verification tabl
   assert.ok(columnNames(sqlite, "tekmetric_label_jobs").includes("target_label"));
 });
 
+test("ensureSchema adds payroll columns missing from an older table", async () => {
+  const { sqlite, d1 } = asD1();
+  sqlite.exec(`
+    CREATE TABLE payroll_week_inputs (week_start TEXT PRIMARY KEY);
+    INSERT INTO payroll_week_inputs (week_start) VALUES ('2026-12-09');
+    CREATE TABLE payroll_shop_financials (week_start TEXT PRIMARY KEY);
+    CREATE TABLE payroll_local_auth (id INTEGER PRIMARY KEY);
+    CREATE TABLE payroll_pin_guard (id INTEGER PRIMARY KEY);
+    CREATE TABLE payroll_settings (id INTEGER PRIMARY KEY);
+    CREATE TABLE payroll_audit (id INTEGER PRIMARY KEY AUTOINCREMENT);
+    CREATE TABLE payroll_tow_entries (id TEXT PRIMARY KEY);
+    CREATE TABLE payroll_requests (id TEXT PRIMARY KEY);
+    CREATE TABLE payroll_request_files (id TEXT PRIMARY KEY);
+  `);
+  await ensureSchema(d1);
+  const expected = {
+    payroll_week_inputs: ["week_start", "inputs_json", "updated_at"],
+    payroll_shop_financials: ["week_start", "end_date", "source", "profit_sales", "parts_other", "sublet", "parts_cost", "fees_cost", "detail_json", "captured_at"],
+    payroll_local_auth: ["id", "pin_salt", "pin_hash", "pin_iterations", "bot_key_hash", "updated_at"],
+    payroll_pin_guard: ["id", "failures", "locked_until", "updated_at"],
+    payroll_settings: ["id", "settings_json", "updated_at"],
+    payroll_audit: ["id", "at", "actor", "source", "action", "week_start", "employee", "detail_json"],
+    payroll_tow_entries: ["id", "week_start", "driver_id", "batch_id", "entry_json", "updated_at"],
+    payroll_requests: ["id", "submitter", "created_at", "updated_at", "type", "driver_id", "employee_id", "week_start", "text", "status", "resolution_note", "links_json", "notification_status", "notification_error", "notification_attempts"],
+    payroll_request_files: ["id", "request_id", "filename", "content_type", "size", "r2_key"],
+  };
+  for (const [table, columns] of Object.entries(expected)) {
+    const present = columnNames(sqlite, table);
+    for (const column of columns) assert.ok(present.includes(column), `${table}.${column}`);
+  }
+  const row = sqlite.prepare("SELECT week_start, inputs_json FROM payroll_week_inputs").get();
+  assert.equal(row.week_start, "2026-12-09");
+  assert.equal(row.inputs_json, "");
+  await ensureSchema(asD1(sqlite).d1);
+  assert.equal(sqlite.prepare("SELECT inputs_json FROM payroll_week_inputs").get().inputs_json, "");
+});
+
 test("ensureSchema adds missing version columns on a Sites-era reader_status table", async () => {
   const { sqlite, d1 } = asD1();
   sqlite.exec(`

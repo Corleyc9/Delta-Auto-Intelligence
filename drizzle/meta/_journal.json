@@ -43,6 +43,13 @@
       "when": 1794000000000,
       "tag": "0005_board_schedule_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796950000000,
+      "tag": "0006_payroll_columns",
+      "breakpoints": true
     }
   ]
 }
